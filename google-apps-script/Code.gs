@@ -1,0 +1,578 @@
+/**
+ * =========================================================================
+ * SISTEMA WEB DE ATA DO CONSELHO DE CLASSE ESCOLAR
+ * Google Apps Script - API Backend (Web App)
+ * =========================================================================
+ * 
+ * Este arquivo atua como o banco de dados e backend do sistema Next.js.
+ * Ele recebe requisições GET e POST e manipula as 7 abas da planilha:
+ * 1. Usuarios
+ * 2. Disciplinas
+ * 3. Turmas
+ * 4. Alunos
+ * 5. Conselhos
+ * 6. Permissoes
+ * 7. RegistrosAta
+ */
+
+function doGet(e) {
+  return handleRequest(e);
+}
+
+function doPost(e) {
+  return handleRequest(e);
+}
+
+function handleRequest(e) {
+  // Controle de concorrência com bloqueio de 30 segundos
+  const lock = LockService.getScriptLock();
+  lock.tryLock(30000);
+
+  try {
+    let body = {};
+    if (e && e.postData && e.postData.contents) {
+      body = JSON.parse(e.postData.contents);
+    } else if (e && e.parameter) {
+      body = e.parameter;
+    }
+
+    const action = body.action || "PING";
+    let responseData = { success: false, message: "Ação não informada" };
+
+    switch (action) {
+      case "PING":
+        responseData = { success: true, message: "Serviço Google Apps Script ativo!", timestamp: new Date().toISOString() };
+        break;
+
+      case "SETUP_SHEETS":
+        responseData = setupInitialSheets();
+        break;
+
+      case "LOGIN":
+        responseData = loginUser(body.email, body.senha);
+        break;
+
+      case "GET_INITIAL_DATA":
+        responseData = getInitialData(body.usuarioId);
+        break;
+
+      case "SAVE_DISCIPLINA":
+        responseData = saveItem("Disciplinas", body.data);
+        break;
+
+      case "DELETE_DISCIPLINA":
+        responseData = deleteItem("Disciplinas", body.id);
+        break;
+
+      case "SAVE_TURMA":
+        responseData = saveTurmaEAlunos(body.turma, body.alunos || []);
+        break;
+
+      case "DELETE_TURMA":
+        responseData = deleteTurmaEAlunos(body.id);
+        break;
+
+      case "SAVE_PROFESSOR":
+        responseData = saveProfessor(body.data);
+        break;
+
+      case "DELETE_PROFESSOR":
+        responseData = deleteItem("Usuarios", body.id);
+        break;
+
+      case "SAVE_CONSELHO":
+        responseData = saveItem("Conselhos", body.data);
+        break;
+
+      case "DELETE_CONSELHO":
+        responseData = deleteItem("Conselhos", body.id);
+        break;
+
+      case "SAVE_PERMISSOES":
+        responseData = savePermissoes(body.permissoes || []);
+        break;
+
+      case "GET_TEACHER_ATA":
+        responseData = getTeacherAtaData(body.conselhoId, body.disciplinaId, body.usuarioId);
+        break;
+
+      case "SAVE_ATA_ENTRIES":
+        responseData = saveAtaEntries(body.conselhoId, body.disciplinaId, body.usuarioId, body.registros || []);
+        break;
+
+      case "GET_CONSOLIDATED_ATA":
+        responseData = getConsolidatedAta(body.conselhoId);
+        break;
+
+      default:
+        responseData = { success: false, message: "Ação desconhecida: " + action };
+    }
+
+    return ContentService
+      .createTextOutput(JSON.stringify(responseData))
+      .setMimeType(ContentService.MimeType.JSON);
+
+  } catch (error) {
+    return ContentService
+      .createTextOutput(JSON.stringify({ success: false, error: error.toString() }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Criação automática das 7 abas com cabeçalhos padrão e dados iniciais
+ */
+function setupInitialSheets() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const schemas = {
+    "Usuarios": ["id", "nome", "email", "senha", "perfil", "ativo"],
+    "Disciplinas": ["id", "nome", "sigla", "ordem"],
+    "Turmas": ["id", "nome", "ano_letivo", "etapa"],
+    "Alunos": ["id", "turma_id", "numero_chamada", "nome_completo"],
+    "Conselhos": ["id", "titulo", "ano", "trimestre", "turma_id", "data_reuniao", "status"],
+    "Permissoes": ["id", "usuario_id", "conselho_id", "disciplina_id", "liberado"],
+    "RegistrosAta": ["id", "conselho_id", "aluno_id", "disciplina_id", "usuario_id", "dificuldade_aprendizagem", "problema_atitude", "irregularidade_frequencia", "media_abaixo_7", "atualizado_em"]
+  };
+
+  for (const sheetName in schemas) {
+    let sheet = ss.getSheetByName(sheetName);
+    if (!sheet) {
+      sheet = ss.insertSheet(sheetName);
+    }
+    if (sheet.getLastRow() === 0) {
+      sheet.appendRow(schemas[sheetName]);
+      sheet.getRange(1, 1, 1, schemas[sheetName].length)
+        .setFontWeight("bold")
+        .setBackground("#0369a1")
+        .setFontColor("#ffffff");
+      sheet.setFrozenRows(1);
+    }
+  }
+
+  // 1. Cadastra Usuário Administrador Padrão se a aba estiver vazia
+  const userSheet = ss.getSheetByName("Usuarios");
+  if (userSheet.getLastRow() <= 1) {
+    userSheet.appendRow([
+      "usr_admin",
+      "Coordenação Pedagógica",
+      "admin@escola.com",
+      "admin123",
+      "ADMIN",
+      "TRUE"
+    ]);
+    userSheet.appendRow([
+      "usr_prof_demo",
+      "Prof. Silva (Exemplo)",
+      "professor@escola.com",
+      "prof123",
+      "PROFESSOR",
+      "TRUE"
+    ]);
+  }
+
+  // 2. Cadastra as 17 disciplinas solicitadas com siglas oficiais
+  const discSheet = ss.getSheetByName("Disciplinas");
+  if (discSheet.getLastRow() <= 1) {
+    const padroes = [
+      ["Artes", "ART"],
+      ["Biologia", "BIO"],
+      ["Matemática Aplicada", "M.AP"],
+      ["Educação Física", "E.FI"],
+      ["Ensino Religioso", "E.IN"],
+      ["Filosofia", "FIL"],
+      ["Física", "FIS"],
+      ["Geografia", "GEO"],
+      ["História", "HIS"],
+      ["Língua Inglesa", "ING"],
+      ["Língua Portuguesa", "POR"],
+      ["Literatura", "LIT"],
+      ["Matemática", "MAT"],
+      ["Orientação Técnica / Oficina", "O.TE"],
+      ["Projeto de Vida", "P.VI"],
+      ["Química", "QUIM"],
+      ["Sociologia", "SOC"]
+    ];
+
+    padroes.forEach((d, idx) => {
+      discSheet.appendRow(["disc_" + (idx + 1), d[0], d[1], idx + 1]);
+    });
+  }
+
+  // 3. Cadastra Turma de Exemplo e Alunos se estiver vazio
+  const turmaSheet = ss.getSheetByName("Turmas");
+  if (turmaSheet.getLastRow() <= 1) {
+    const turmaId = "turma_1a_em";
+    turmaSheet.appendRow([turmaId, "1ª Série A - Ensino Médio", 2026, "Ensino Médio"]);
+
+    const alunoSheet = ss.getSheetByName("Alunos");
+    if (alunoSheet.getLastRow() <= 1) {
+      const alunosExemplo = [
+        "Ana Clara de Oliveira", "Bruno dos Santos Lima", "Carlos Eduardo Rocha",
+        "Daniela Ferreira Pinto", "Eduardo Martins Souza", "Fernanda Ribeiro Alves",
+        "Gabriel Ramos Costa", "Helena Castro Silva", "Igor Cavalcanti Neto",
+        "Julia Vasconcelos", "Lucas Henrique Dias", "Mariana Barbosa Cruz"
+      ];
+      alunosExemplo.forEach((nome, i) => {
+        alunoSheet.appendRow(["aluno_" + (i + 1), turmaId, i + 1, nome]);
+      });
+    }
+
+    const conselhoSheet = ss.getSheetByName("Conselhos");
+    if (conselhoSheet.getLastRow() <= 1) {
+      conselhoSheet.appendRow([
+        "csl_1tri_2026",
+        "Conselho do 1º Trimestre - 1ª Série A",
+        2026,
+        "1º Trimestre",
+        turmaId,
+        new Date().toISOString().split("T")[0],
+        "ABERTO"
+      ]);
+    }
+  }
+
+  return { success: true, message: "Todas as abas, disciplinas padrão e dados iniciais foram criados com sucesso!" };
+}
+
+/**
+ * Lê todas as linhas de uma aba e retorna uma lista de objetos
+ */
+function getRowsAsObjects(sheetName) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(sheetName);
+  if (!sheet || sheet.getLastRow() <= 1) return [];
+
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0].map(h => String(h).trim());
+  const rows = [];
+
+  for (let i = 1; i < values.length; i++) {
+    const obj = {};
+    let hasContent = false;
+    headers.forEach((h, colIdx) => {
+      const val = values[i][colIdx];
+      obj[h] = val;
+      if (val !== "" && val !== null && val !== undefined) hasContent = true;
+    });
+    if (hasContent) {
+      rows.push(obj);
+    }
+  }
+  return rows;
+}
+
+/**
+ * Autenticação de usuário por e-mail e senha
+ */
+function loginUser(email, senha) {
+  const users = getRowsAsObjects("Usuarios");
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  const cleanSenha = String(senha || "").trim();
+
+  const user = users.find(u => 
+    String(u.email || "").trim().toLowerCase() === cleanEmail && 
+    String(u.senha || "").trim() === cleanSenha
+  );
+
+  if (!user) {
+    return { success: false, message: "E-mail ou senha incorretos." };
+  }
+
+  if (String(user.ativo).toUpperCase() === "FALSE") {
+    return { success: false, message: "Usuário inativo. Contate o administrador da escola." };
+  }
+
+  const { senha: _, ...safeUser } = user;
+  return { success: true, user: safeUser };
+}
+
+/**
+ * Carrega todos os cadastros para o painel do administrador ou dados essenciais
+ */
+function getInitialData(usuarioId) {
+  const disciplinas = getRowsAsObjects("Disciplinas").sort((a, b) => Number(a.ordem || 0) - Number(b.ordem || 0));
+  const turmas = getRowsAsObjects("Turmas");
+  const alunos = getRowsAsObjects("Alunos").sort((a, b) => Number(a.numero_chamada || 0) - Number(b.numero_chamada || 0));
+  const conselhos = getRowsAsObjects("Conselhos");
+  const usuarios = getRowsAsObjects("Usuarios").map(u => ({
+    id: u.id,
+    nome: u.nome,
+    email: u.email,
+    perfil: u.perfil,
+    ativo: u.ativo
+  }));
+  const permissoes = getRowsAsObjects("Permissoes");
+
+  return {
+    success: true,
+    data: { disciplinas, turmas, alunos, conselhos, usuarios, permissoes }
+  };
+}
+
+/**
+ * Salva ou atualiza um item em qualquer aba pelo campo 'id'
+ */
+function saveItem(sheetName, item) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(sheetName);
+  if (!sheet) return { success: false, message: "Aba não encontrada: " + sheetName };
+
+  const data = sheet.getDataRange().getValues();
+  const headers = data[0].map(h => String(h).trim());
+
+  if (!item.id) {
+    item.id = sheetName.toLowerCase().slice(0, 3) + "_" + Utilities.getUuid().slice(0, 8);
+  }
+
+  let rowIndex = -1;
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][0]) === String(item.id)) {
+      rowIndex = i + 1;
+      break;
+    }
+  }
+
+  const rowValues = headers.map(h => item[h] !== undefined ? item[h] : "");
+
+  if (rowIndex > -1) {
+    sheet.getRange(rowIndex, 1, 1, headers.length).setValues([rowValues]);
+  } else {
+    sheet.appendRow(rowValues);
+  }
+
+  return { success: true, id: item.id };
+}
+
+/**
+ * Exclui uma linha pelo campo 'id'
+ */
+function deleteItem(sheetName, id) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(sheetName);
+  if (!sheet) return { success: false, message: "Aba não encontrada" };
+
+  const data = sheet.getDataRange().getValues();
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][0]) === String(id)) {
+      sheet.deleteRow(i + 1);
+      return { success: true, message: "Registro excluído" };
+    }
+  }
+  return { success: false, message: "Registro não encontrado para exclusão" };
+}
+
+/**
+ * Exclui a Turma e em cascata todos os alunos vinculados a ela
+ */
+function deleteTurmaEAlunos(turmaId) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  // 1. Exclui da aba Turmas
+  deleteItem("Turmas", turmaId);
+
+  // 2. Exclui os alunos vinculados (de baixo para cima para manter os índices)
+  const alunoSheet = ss.getSheetByName("Alunos");
+  if (alunoSheet && alunoSheet.getLastRow() > 1) {
+    const data = alunoSheet.getDataRange().getValues();
+    for (let i = data.length - 1; i >= 1; i--) {
+      if (String(data[i][1]) === String(turmaId)) {
+        alunoSheet.deleteRow(i + 1);
+      }
+    }
+  }
+
+  // 3. Exclui conselhos vinculados a essa turma
+  const conselhoSheet = ss.getSheetByName("Conselhos");
+  if (conselhoSheet && conselhoSheet.getLastRow() > 1) {
+    const cData = conselhoSheet.getDataRange().getValues();
+    for (let i = cData.length - 1; i >= 1; i--) {
+      if (String(cData[i][4]) === String(turmaId)) {
+        conselhoSheet.deleteRow(i + 1);
+      }
+    }
+  }
+
+  return { success: true, message: "Turma e dependências excluídas com sucesso!" };
+}
+
+/**
+ * Salva Turma e a lista de alunos correspondente
+ */
+function saveTurmaEAlunos(turma, alunos) {
+  const resTurma = saveItem("Turmas", turma);
+  const turmaId = resTurma.id;
+
+  if (alunos && alunos.length > 0) {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const alunoSheet = ss.getSheetByName("Alunos");
+    const data = alunoSheet.getDataRange().getValues();
+
+    // Se já existem alunos desta turma, identificamos
+    const existingMap = {};
+    for (let i = 1; i < data.length; i++) {
+      if (String(data[i][1]) === String(turmaId)) {
+        existingMap[String(data[i][0])] = i + 1;
+      }
+    }
+
+    alunos.forEach((aluno, idx) => {
+      aluno.turma_id = turmaId;
+      aluno.numero_chamada = aluno.numero_chamada || (idx + 1);
+      if (!aluno.id) {
+        aluno.id = "aln_" + Utilities.getUuid().slice(0, 8);
+        alunoSheet.appendRow([aluno.id, turmaId, aluno.numero_chamada, aluno.nome_completo]);
+      } else if (existingMap[aluno.id]) {
+        alunoSheet.getRange(existingMap[aluno.id], 1, 1, 4).setValues([
+          [aluno.id, turmaId, aluno.numero_chamada, aluno.nome_completo]
+        ]);
+      } else {
+        alunoSheet.appendRow([aluno.id, turmaId, aluno.numero_chamada, aluno.nome_completo]);
+      }
+    });
+  }
+
+  return { success: true, turmaId };
+}
+
+/**
+ * Salva ou atualiza professor
+ */
+function saveProfessor(data) {
+  data.perfil = "PROFESSOR";
+  if (data.ativo === undefined) data.ativo = "TRUE";
+  return saveItem("Usuarios", data);
+}
+
+/**
+ * Salva matriz de permissões
+ */
+function savePermissoes(permissoesArray) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName("Permissoes");
+  if (!sheet) return { success: false, message: "Aba Permissoes inexistente" };
+
+  const headers = ["id", "usuario_id", "conselho_id", "disciplina_id", "liberado"];
+  sheet.clearContents();
+  sheet.appendRow(headers);
+  sheet.getRange(1, 1, 1, headers.length).setFontWeight("bold").setBackground("#0369a1").setFontColor("#ffffff");
+
+  if (permissoesArray && permissoesArray.length > 0) {
+    const rows = permissoesArray.map((p, idx) => [
+      p.id || ("perm_" + (idx + 1)),
+      p.usuario_id,
+      p.conselho_id,
+      p.disciplina_id,
+      p.liberado === true || String(p.liberado).toUpperCase() === "TRUE" ? "TRUE" : "FALSE"
+    ]);
+    sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+  }
+
+  return { success: true, message: "Permissões salvas com sucesso!" };
+}
+
+/**
+ * Retorna dados necessários para o professor preencher a ata
+ */
+function getTeacherAtaData(conselhoId, disciplinaId, usuarioId) {
+  const conselho = getRowsAsObjects("Conselhos").find(c => String(c.id) === String(conselhoId));
+  if (!conselho) return { success: false, message: "Conselho não encontrado" };
+
+  const turma = getRowsAsObjects("Turmas").find(t => String(t.id) === String(conselho.turma_id));
+  const disciplina = getRowsAsObjects("Disciplinas").find(d => String(d.id) === String(disciplinaId));
+
+  const alunos = getRowsAsObjects("Alunos")
+    .filter(a => String(a.turma_id) === String(conselho.turma_id))
+    .sort((a, b) => Number(a.numero_chamada || 0) - Number(b.numero_chamada || 0));
+
+  const registros = getRowsAsObjects("RegistrosAta")
+    .filter(r => String(r.conselho_id) === String(conselhoId) && String(r.disciplina_id) === String(disciplinaId));
+
+  return {
+    success: true,
+    data: { conselho, turma, disciplina, alunos, registros }
+  };
+}
+
+/**
+ * Salva as marcações dos 4 critérios feitas pelo professor
+ */
+function saveAtaEntries(conselhoId, disciplinaId, usuarioId, registros) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName("RegistrosAta");
+  const data = sheet.getDataRange().getValues();
+  const headers = data[0].map(h => String(h).trim());
+
+  // Mapeia registros existentes para atualização em lote
+  const existingMap = {};
+  for (let i = 1; i < data.length; i++) {
+    const rConselho = String(data[i][1]);
+    const rAluno = String(data[i][2]);
+    const rDisciplina = String(data[i][3]);
+    if (rConselho === String(conselhoId) && rDisciplina === String(disciplinaId)) {
+      existingMap[rAluno] = i + 1; // Número da linha física
+    }
+  }
+
+  const now = new Date().toISOString();
+
+  registros.forEach(reg => {
+    const alunoId = String(reg.aluno_id);
+    const rowValues = [
+      reg.id || ("reg_" + Utilities.getUuid().slice(0, 8)),
+      conselhoId,
+      alunoId,
+      disciplinaId,
+      usuarioId,
+      Number(reg.dificuldade_aprendizagem) ? 1 : 0,
+      Number(reg.problema_atitude) ? 1 : 0,
+      Number(reg.irregularidade_frequencia) ? 1 : 0,
+      Number(reg.media_abaixo_7) ? 1 : 0,
+      now
+    ];
+
+    if (existingMap[alunoId]) {
+      sheet.getRange(existingMap[alunoId], 1, 1, headers.length).setValues([rowValues]);
+    } else {
+      sheet.appendRow(rowValues);
+    }
+  });
+
+  return { success: true, message: "Registros da Ata salvos com sucesso!" };
+}
+
+/**
+ * Retorna todos os dados consolidados para a Ata Oficial de um Conselho
+ */
+function getConsolidatedAta(conselhoId) {
+  const conselho = getRowsAsObjects("Conselhos").find(c => String(c.id) === String(conselhoId));
+  if (!conselho) return { success: false, message: "Conselho não encontrado" };
+
+  const turma = getRowsAsObjects("Turmas").find(t => String(t.id) === String(conselho.turma_id));
+  const alunos = getRowsAsObjects("Alunos")
+    .filter(a => String(a.turma_id) === String(conselho.turma_id))
+    .sort((a, b) => Number(a.numero_chamada || 0) - Number(b.numero_chamada || 0));
+
+  const disciplinas = getRowsAsObjects("Disciplinas").sort((a, b) => Number(a.ordem || 0) - Number(b.ordem || 0));
+  const registros = getRowsAsObjects("RegistrosAta").filter(r => String(r.conselho_id) === String(conselhoId));
+  const usuarios = getRowsAsObjects("Usuarios");
+
+  // Identifica quais professores preencheram registros para este conselho
+  const profsIds = [...new Set(registros.map(r => String(r.usuario_id)))];
+  const professoresPreencheram = usuarios
+    .filter(u => profsIds.includes(String(u.id)))
+    .map(u => ({ id: u.id, nome: u.nome, email: u.email }));
+
+  return {
+    success: true,
+    data: {
+      conselho,
+      turma,
+      alunos,
+      disciplinas,
+      registros,
+      professoresPreencheram
+    }
+  };
+}

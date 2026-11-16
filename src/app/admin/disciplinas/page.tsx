@@ -3,32 +3,15 @@
 import { useEffect, useState } from "react";
 import { fetchApi } from "@/lib/api";
 import { Disciplina } from "@/types";
-import { BookOpen, Plus, Trash2, Edit2, Check, RefreshCw, AlertCircle } from "lucide-react";
-
-const DISCIPLINAS_PADRAO = [
-  { nome: "Artes", sigla: "ART" },
-  { nome: "Biologia", sigla: "BIO" },
-  { nome: "Matemática Aplicada", sigla: "M.AP" },
-  { nome: "Educação Física", sigla: "E.FI" },
-  { nome: "Ensino Religioso", sigla: "E.IN" },
-  { nome: "Filosofia", sigla: "FIL" },
-  { nome: "Física", sigla: "FIS" },
-  { nome: "Geografia", sigla: "GEO" },
-  { nome: "História", sigla: "HIS" },
-  { nome: "Língua Inglesa", sigla: "ING" },
-  { nome: "Língua Portuguesa", sigla: "POR" },
-  { nome: "Literatura", sigla: "LIT" },
-  { nome: "Matemática", sigla: "MAT" },
-  { nome: "Orientação Técnica", sigla: "O.TE" },
-  { nome: "Projeto de Vida", sigla: "P.VI" },
-  { nome: "Química", sigla: "QUIM" },
-  { nome: "Sociologia", sigla: "SOC" },
-];
+import { BookOpen, Plus, Trash2, Edit2, Check, RefreshCw, AlertCircle, Star, Shield } from "lucide-react";
 
 export default function DisciplinasPage() {
   const [disciplinas, setDisciplinas] = useState<Disciplina[]>([]);
   const [loading, setLoading] = useState(true);
   const [salvando, setSalvando] = useState(false);
+  const [salvandoPadrao, setSalvandoPadrao] = useState(false);
+  const [temPadrao, setTemPadrao] = useState(false);
+  const [qtdPadrao, setQtdPadrao] = useState(0);
   const [form, setForm] = useState<{ id?: string; nome: string; sigla: string; ordem: number }>({
     nome: "",
     sigla: "",
@@ -39,6 +22,7 @@ export default function DisciplinasPage() {
 
   useEffect(() => {
     carregar();
+    verificarPadrao();
   }, []);
 
   const carregar = async () => {
@@ -97,18 +81,48 @@ export default function DisciplinasPage() {
     }
   };
 
-  const handleRestaurarPadrao = async () => {
-    if (!confirm("Deseja inserir em lote a lista padrão das 17 disciplinas com siglas oficiais?")) return;
-    setSalvando(true);
-    for (let i = 0; i < DISCIPLINAS_PADRAO.length; i++) {
-      const d = DISCIPLINAS_PADRAO[i];
-      await fetchApi("SAVE_DISCIPLINA", {
-        data: { nome: d.nome, sigla: d.sigla, ordem: i + 1 },
-      });
+  const verificarPadrao = async () => {
+    try {
+      const res = await fetchApi<{ disciplinasPadrao: Disciplina[] }>("GET_DEFAULT_DISCIPLINAS");
+      if (res.success && res.data?.disciplinasPadrao && res.data.disciplinasPadrao.length > 0) {
+        setTemPadrao(true);
+        setQtdPadrao(res.data.disciplinasPadrao.length);
+      } else {
+        setTemPadrao(false);
+        setQtdPadrao(0);
+      }
+    } catch {
+      setTemPadrao(false);
     }
-    await carregar();
-    setSalvando(false);
-    setMsg({ tipo: "ok", texto: "Lista padrão de 17 disciplinas restaurada com sucesso!" });
+  };
+
+  const handleDefinirPadrao = async () => {
+    if (disciplinas.length === 0) {
+      setMsg({ tipo: "erro", texto: "Cadastre pelo menos uma disciplina antes de definir como padrão." });
+      return;
+    }
+    if (!confirm(
+      `Deseja definir as ${disciplinas.length} disciplinas atuais como PADRÃO do sistema?\n\n` +
+      `Após essa ação, sempre que o sistema for zerado, essas ${disciplinas.length} disciplinas serão automaticamente restauradas.`
+    )) return;
+
+    setSalvandoPadrao(true);
+    try {
+      const res = await fetchApi("SET_DEFAULT_DISCIPLINAS", {
+        disciplinas: disciplinas.map(d => ({ nome: d.nome, sigla: d.sigla, ordem: d.ordem })),
+      });
+      if (res.success) {
+        setMsg({ tipo: "ok", texto: `As ${disciplinas.length} disciplinas atuais foram definidas como padrão do sistema! Elas serão restauradas automaticamente ao zerar o sistema.` });
+        setTemPadrao(true);
+        setQtdPadrao(disciplinas.length);
+      } else {
+        setMsg({ tipo: "erro", texto: res.message || "Erro ao salvar disciplinas padrão." });
+      }
+    } catch {
+      setMsg({ tipo: "erro", texto: "Erro de conexão ao definir disciplinas padrão." });
+    } finally {
+      setSalvandoPadrao(false);
+    }
   };
 
   return (
@@ -120,15 +134,23 @@ export default function DisciplinasPage() {
             Configure as disciplinas e suas siglas oficiais que compõem as colunas da Ata do Conselho.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={handleRestaurarPadrao}
-          disabled={salvando}
-          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg transition"
-        >
-          <RefreshCw className="w-3.5 h-3.5" />
-          Restaurar 17 Disciplinas Padrão
-        </button>
+        <div className="flex items-center gap-2">
+          {temPadrao && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg">
+              <Shield className="w-3 h-3" />
+              {qtdPadrao} disciplinas padrão definidas
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={handleDefinirPadrao}
+            disabled={salvandoPadrao || disciplinas.length === 0}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg transition disabled:opacity-50 cursor-pointer"
+          >
+            {salvandoPadrao ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Star className="w-3.5 h-3.5" />}
+            Definir como Disciplinas Padrão
+          </button>
+        </div>
       </div>
 
       {msg && (

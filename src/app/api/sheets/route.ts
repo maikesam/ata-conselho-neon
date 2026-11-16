@@ -7,6 +7,9 @@ import {
 
 let dynamicScriptUrl = process.env.GOOGLE_SCRIPT_URL || "";
 
+// Disciplinas padrão definidas pelo coordenador (restauradas ao zerar o sistema)
+let defaultDisciplinas: { nome: string; sigla: string; ordem: number }[] = [];
+
 // Base de dados em memória para testes quando GOOGLE_SCRIPT_URL não estiver configurado
 let mockDisciplinas: Disciplina[] = [
   { id: "disc_1", nome: "Artes", sigla: "ART", ordem: 1 },
@@ -181,6 +184,31 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // Definir disciplinas padrão do sistema (salvas pelo coordenador)
+    if (action === "SET_DEFAULT_DISCIPLINAS") {
+      const discs = body.disciplinas;
+      if (!discs || !Array.isArray(discs) || discs.length === 0) {
+        return NextResponse.json({ success: false, message: "Nenhuma disciplina enviada para definir como padrão." });
+      }
+      defaultDisciplinas = discs.map((d: any, i: number) => ({
+        nome: String(d.nome || "").trim(),
+        sigla: String(d.sigla || "").trim().toUpperCase(),
+        ordem: Number(d.ordem) || (i + 1),
+      }));
+      return NextResponse.json({
+        success: true,
+        message: `${defaultDisciplinas.length} disciplinas definidas como padrão do sistema! Elas serão restauradas automaticamente ao zerar.`,
+      });
+    }
+
+    // Obter disciplinas padrão definidas
+    if (action === "GET_DEFAULT_DISCIPLINAS") {
+      return NextResponse.json({
+        success: true,
+        data: { disciplinasPadrao: defaultDisciplinas },
+      });
+    }
+
     // Salvar e Sincronizar o Banco de Dados Completo na Planilha Google
     if (action === "SYNC_DATABASE_TO_SHEETS") {
       const targetUrl = String(body.scriptUrl || activeUrl).trim();
@@ -249,7 +277,16 @@ export async function POST(req: NextRequest) {
       mockPermissoes = [];
       mockRegistros = [];
 
-      // 2. Disciplinas são mantidas intactas (mockDisciplinas não é alterado)
+      // 2. Se há disciplinas padrão definidas pelo coordenador, restaurá-las
+      if (defaultDisciplinas.length > 0) {
+        mockDisciplinas = defaultDisciplinas.map((d, i) => ({
+          id: "disc_default_" + (i + 1) + "_" + Date.now(),
+          nome: d.nome,
+          sigla: d.sigla,
+          ordem: d.ordem || (i + 1),
+        }));
+      }
+      // Se não há padrão definido, disciplinas são mantidas intactas
 
       // 3. Professores e Coordenador são PRESERVADOS (O Coordenador nunca pode ser apagado!)
       mockUsuarios = mockUsuarios.filter(u => u.perfil === "ADMIN" || u.perfil === "PROFESSOR");
@@ -285,9 +322,13 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      const discMsg = defaultDisciplinas.length > 0
+        ? ` As ${mockDisciplinas.length} disciplinas padrão foram restauradas.`
+        : ` Todas as ${mockDisciplinas.length} disciplinas cadastradas foram preservadas.`;
+
       return NextResponse.json({
         success: true,
-        message: `Sistema zerado com sucesso! Foram removidas ${turmasRemovidas} turmas, ${alunosRemovidos} alunos, ${conselhosRemovidos} reuniões de conselho e ${registrosRemovidos} registros de atas. Todas as ${mockDisciplinas.length} disciplinas cadastradas, os professores e o usuário de coordenador foram preservados com segurança.${sheetsMsg}`,
+        message: `Sistema zerado com sucesso! Foram removidas ${turmasRemovidas} turmas, ${alunosRemovidos} alunos, ${conselhosRemovidos} reuniões de conselho e ${registrosRemovidos} registros de atas.${discMsg} Os professores e o usuário de coordenador foram preservados com segurança.${sheetsMsg}`,
       });
     }
 

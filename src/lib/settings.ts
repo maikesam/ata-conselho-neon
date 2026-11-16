@@ -68,6 +68,7 @@ export const CONFIG_PADRAO: AppConfig = {
   subtituloEscola: "SECRETARIA DE ESTADO DE EDUCAÇÃO",
   logoEsquerdaUrl: "",
   logoDireitaUrl: "",
+  googleScriptUrl: "",
 };
 
 /**

@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
+import fs from "fs";
+import path from "path";
 import {
   Disciplina, Turma, Aluno, Conselho, Usuario, Permissao, RegistroAta
 } from "@/types";
+
+let dynamicScriptUrl = process.env.GOOGLE_SCRIPT_URL || "";
 
 // Base de dados em memória para testes quando GOOGLE_SCRIPT_URL não estiver configurado
 let mockDisciplinas: Disciplina[] = [
@@ -77,25 +81,239 @@ let mockRegistros: RegistroAta[] = [
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const scriptUrl = process.env.GOOGLE_SCRIPT_URL;
+    const { action } = body;
+    const activeUrl = String(dynamicScriptUrl || process.env.GOOGLE_SCRIPT_URL || "").trim();
 
-    // Se a URL do Google Script estiver definida e válida, encaminha diretamente para o Apps Script
-    if (scriptUrl && scriptUrl.startsWith("http") && !scriptUrl.includes("SEU_SCRIPT_ID_AQUI")) {
-      const response = await fetch(scriptUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-        redirect: "follow",
-        cache: "no-store",
+    // =========================================================================
+    // 1. AÇÕES DE GERENCIAMENTO DA PLANILHA GOOGLE E DO SISTEMA
+    // =========================================================================
+
+    // Obter configuração atual do Google Planilhas
+    if (action === "GET_SHEETS_CONFIG") {
+      const isConfigured = Boolean(activeUrl && activeUrl.startsWith("http") && !activeUrl.includes("SEU_SCRIPT_ID_AQUI"));
+      return NextResponse.json({
+        success: true,
+        scriptUrl: activeUrl,
+        isConfigured,
+        mode: isConfigured ? "GOOGLE_SHEETS" : "LOCAL_MOCK",
       });
-
-      const data = await response.json();
-      return NextResponse.json(data);
     }
 
-    // Caso contrário, executa no mock local para permitir desenvolvimento e testes instantâneos
-    const { action } = body;
+    // Obter código do arquivo google-apps-script/Code.gs para cópia rápida
+    if (action === "GET_CODE_GS") {
+      try {
+        const codePath = path.join(process.cwd(), "google-apps-script", "Code.gs");
+        const code = fs.readFileSync(codePath, "utf8");
+        return NextResponse.json({ success: true, code });
+      } catch {
+        return NextResponse.json({ success: false, message: "Arquivo Code.gs não encontrado no servidor." });
+      }
+    }
 
+    // Salvar URL da Planilha Google (Apps Script Web App)
+    if (action === "SAVE_SHEETS_URL") {
+      const { scriptUrl: newUrl } = body;
+      const cleanUrl = String(newUrl || "").trim();
+      dynamicScriptUrl = cleanUrl;
+      process.env.GOOGLE_SCRIPT_URL = cleanUrl;
+      try {
+        const envPath = path.join(process.cwd(), ".env.local");
+        fs.writeFileSync(envPath, `# URL da implantação do Google Apps Script (Web App)\nGOOGLE_SCRIPT_URL=${cleanUrl}\n`, "utf8");
+      } catch (err) {
+        console.error("Erro ao escrever .env.local:", err);
+      }
+      return NextResponse.json({
+        success: true,
+        message: cleanUrl 
+          ? "URL da Planilha Google salva com sucesso!" 
+          : "URL removida. Sistema operando em modo local.",
+        scriptUrl: cleanUrl,
+      });
+    }
+
+    // Testar Conexão com o Google Apps Script (PING)
+    if (action === "TEST_SHEETS_CONNECTION") {
+      const targetUrl = String(body.scriptUrl || activeUrl).trim();
+      if (!targetUrl || !targetUrl.startsWith("http")) {
+        return NextResponse.json({
+          success: false,
+          message: "Informe uma URL válida do Google Apps Script (iniciando com https://) para testar.",
+        });
+      }
+
+      const startTime = Date.now();
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 10000);
+        const res = await fetch(targetUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "PING" }),
+          redirect: "follow",
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        clearTimeout(timeoutId);
+        const data = await res.json();
+        const latencyMs = Date.now() - startTime;
+
+        if (data && data.success) {
+          return NextResponse.json({
+            success: true,
+            message: `Conexão bem-sucedida com a Planilha Google! (${latencyMs}ms)`,
+            latencyMs,
+            data,
+          });
+        } else {
+          return NextResponse.json({
+            success: false,
+            message: data?.message || "O serviço da planilha respondeu mas retornou mensagem de erro.",
+          });
+        }
+      } catch (err: any) {
+        return NextResponse.json({
+          success: false,
+          message: `Falha ao conectar: ${err?.message || "Tempo limite excedido ou URL inacessível. Certifique-se de implantar o Web App como 'Quem tem acesso: Qualquer pessoa'."}`,
+        });
+      }
+    }
+
+    // Salvar e Sincronizar o Banco de Dados Completo na Planilha Google
+    if (action === "SYNC_DATABASE_TO_SHEETS") {
+      const targetUrl = String(body.scriptUrl || activeUrl).trim();
+      const payload = {
+        disciplinas: mockDisciplinas,
+        turmas: mockTurmas,
+        alunos: mockAlunos,
+        usuarios: mockUsuarios,
+        conselhos: mockConselhos,
+        permissoes: mockPermissoes,
+        registros: mockRegistros,
+      };
+
+      if (targetUrl && targetUrl.startsWith("http") && !targetUrl.includes("SEU_SCRIPT_ID_AQUI")) {
+        try {
+          const res = await fetch(targetUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "SYNC_DATABASE", data: payload }),
+            redirect: "follow",
+            cache: "no-store",
+          });
+          const resData = await res.json();
+          if (resData && resData.success) {
+            return NextResponse.json({
+              success: true,
+              message: "Banco de dados completo salvo e sincronizado com sucesso na sua Planilha Google!",
+              data: payload,
+            });
+          } else {
+            return NextResponse.json({
+              success: false,
+              message: resData?.message || "A planilha Google retornou erro ao sincronizar os dados.",
+              data: payload,
+            });
+          }
+        } catch (err: any) {
+          return NextResponse.json({
+            success: false,
+            message: `Não foi possível enviar para a planilha Google: ${err?.message || "Falha de rede"}. Os dados locais foram preservados.`,
+            data: payload,
+          });
+        }
+      } else {
+        return NextResponse.json({
+          success: true,
+          message: "Dados preparados com sucesso! Para sincronizar com o Google Drive, informe a URL do Web App acima.",
+          data: payload,
+        });
+      }
+    }
+
+    // ZERAR TODO O SISTEMA OPERACIONAL
+    // Apaga todas as turmas, alunos, conselhos, permissões e atas
+    // MANTÉM disciplinas, professores e NUNCA apaga o usuário coordenador
+    if (action === "RESET_SYSTEM") {
+      const turmasRemovidas = mockTurmas.length;
+      const alunosRemovidos = mockAlunos.length;
+      const conselhosRemovidos = mockConselhos.length;
+      const registrosRemovidos = mockRegistros.length;
+
+      // 1. Zera dados operacionais
+      mockTurmas = [];
+      mockAlunos = [];
+      mockConselhos = [];
+      mockPermissoes = [];
+      mockRegistros = [];
+
+      // 2. Disciplinas são mantidas intactas (mockDisciplinas não é alterado)
+
+      // 3. Professores e Coordenador são PRESERVADOS (O Coordenador nunca pode ser apagado!)
+      mockUsuarios = mockUsuarios.filter(u => u.perfil === "ADMIN" || u.perfil === "PROFESSOR");
+      const hasAdmin = mockUsuarios.some(u => u.perfil === "ADMIN");
+      if (!hasAdmin) {
+        mockUsuarios.unshift({
+          id: "usr_admin",
+          nome: "Coordenação Pedagógica",
+          email: "admin@escola.com",
+          senha: "admin123",
+          perfil: "ADMIN",
+          ativo: true,
+        });
+      }
+
+      // 4. Se houver Google Script conectado, envia ação de zerar também para a Planilha Google
+      let sheetsMsg = "";
+      if (activeUrl && activeUrl.startsWith("http") && !activeUrl.includes("SEU_SCRIPT_ID_AQUI")) {
+        try {
+          const remoteRes = await fetch(activeUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "RESET_SYSTEM" }),
+            redirect: "follow",
+            cache: "no-store",
+          });
+          const rData = await remoteRes.json();
+          if (rData && rData.success) {
+            sheetsMsg = " A Planilha Google remota também foi limpa com sucesso.";
+          }
+        } catch {
+          sheetsMsg = " (Aviso: A planilha Google remota não pôde ser sincronizada no momento).";
+        }
+      }
+
+      return NextResponse.json({
+        success: true,
+        message: `Sistema zerado com sucesso! Foram removidas ${turmasRemovidas} turmas, ${alunosRemovidos} alunos, ${conselhosRemovidos} reuniões de conselho e ${registrosRemovidos} registros de atas. Todas as ${mockDisciplinas.length} disciplinas cadastradas, os professores e o usuário de coordenador foram preservados com segurança.${sheetsMsg}`,
+      });
+    }
+
+    // =========================================================================
+    // 2. ENCAMINHAMENTO TRANSPARENTE PARA O GOOGLE APPS SCRIPT (QUANDO CONECTADO)
+    // =========================================================================
+    if (activeUrl && activeUrl.startsWith("http") && !activeUrl.includes("SEU_SCRIPT_ID_AQUI")) {
+      try {
+        const response = await fetch(activeUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+          redirect: "follow",
+          cache: "no-store",
+        });
+
+        if (response.ok) {
+          const data = await response.json();
+          return NextResponse.json(data);
+        }
+      } catch (err: any) {
+        console.warn("Aviso: Falha ao contatar Google Apps Script, executando fallback local:", err?.message);
+        // Continua para o mock local abaixo sem interromper o usuário!
+      }
+    }
+
+    // =========================================================================
+    // 3. BASE DE DADOS LOCAL EM MEMÓRIA (MOCK / MODO LOCAL)
+    // =========================================================================
     switch (action) {
       case "LOGIN": {
         const { email, senha } = body;

@@ -84,6 +84,14 @@ function handleRequest(e) {
         responseData = resetUserPassword(body.usuarioId, body.novaSenha, body.senhaAtual);
         break;
 
+      case "RESET_SYSTEM":
+        responseData = resetSystemDatabase();
+        break;
+
+      case "SYNC_DATABASE":
+        responseData = syncFullDatabase(body.data);
+        break;
+
       case "SAVE_CONSELHO":
         responseData = saveItem("Conselhos", body.data);
         break;
@@ -618,4 +626,165 @@ function resetUserPassword(usuarioId, novaSenha, senhaAtual) {
   }
 
   return { success: false, message: "Usuário não encontrado" };
+}
+
+/**
+ * Zera todo o sistema operacional, apagando Turmas, Alunos, Conselhos, Permissões e RegistrosAta.
+ * Preserva as Disciplinas, os Professores cadastrados e NUNCA apaga o Coordenador (ADMIN).
+ */
+function resetSystemDatabase() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheetsToClear = ["Turmas", "Alunos", "Conselhos", "Permissoes", "RegistrosAta"];
+
+  for (let i = 0; i < sheetsToClear.length; i++) {
+    const sheetName = sheetsToClear[i];
+    const sheet = ss.getSheetByName(sheetName);
+    if (sheet && sheet.getLastRow() > 1) {
+      sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).clearContent();
+    }
+  }
+
+  // Disciplinas: PRESERVADAS intactas
+  // Usuarios: PRESERVADOS Professores e o Coordenador NUNCA PODE SER APAGADO
+  const userSheet = ss.getSheetByName("Usuarios");
+  if (userSheet) {
+    if (userSheet.getLastRow() <= 1) {
+      userSheet.appendRow(["usr_admin", "Coordenação Pedagógica", "admin@escola.com", "admin123", "ADMIN", "TRUE"]);
+    } else {
+      const data = userSheet.getDataRange().getValues();
+      const headers = data[0].map(h => String(h).trim());
+      const perfilCol = headers.indexOf("perfil");
+      let hasAdmin = false;
+      for (let r = 1; r < data.length; r++) {
+        if (perfilCol > -1 && String(data[r][perfilCol]).trim().toUpperCase() === "ADMIN") {
+          hasAdmin = true;
+          break;
+        }
+      }
+      if (!hasAdmin) {
+        userSheet.appendRow(["usr_admin", "Coordenação Pedagógica", "admin@escola.com", "admin123", "ADMIN", "TRUE"]);
+      }
+    }
+  }
+
+  return {
+    success: true,
+    message: "Planilha zerada com sucesso! Turmas, alunos, conselhos e registros foram removidos. Disciplinas, professores e o coordenador foram preservados."
+  };
+}
+
+/**
+ * Salva e sincroniza o banco de dados completo na planilha Google
+ */
+function syncFullDatabase(data) {
+  if (!data) return { success: false, message: "Dados do banco não fornecidos" };
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  setupInitialSheets();
+
+  // Sincroniza Disciplinas
+  if (data.disciplinas && Array.isArray(data.disciplinas) && data.disciplinas.length > 0) {
+    const sheet = ss.getSheetByName("Disciplinas");
+    if (sheet) {
+      if (sheet.getLastRow() > 1) {
+        sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).clearContent();
+      }
+      data.disciplinas.forEach(d => {
+        sheet.appendRow([d.id, d.nome, d.sigla, d.ordem]);
+      });
+    }
+  }
+
+  // Sincroniza Turmas
+  if (data.turmas && Array.isArray(data.turmas)) {
+    const sheet = ss.getSheetByName("Turmas");
+    if (sheet) {
+      if (sheet.getLastRow() > 1) {
+        sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).clearContent();
+      }
+      data.turmas.forEach(t => {
+        sheet.appendRow([t.id, t.nome, t.ano_letivo, t.etapa]);
+      });
+    }
+  }
+
+  // Sincroniza Alunos
+  if (data.alunos && Array.isArray(data.alunos)) {
+    const sheet = ss.getSheetByName("Alunos");
+    if (sheet) {
+      if (sheet.getLastRow() > 1) {
+        sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).clearContent();
+      }
+      data.alunos.forEach(a => {
+        sheet.appendRow([a.id, a.turma_id, a.numero_chamada, a.nome_completo]);
+      });
+    }
+  }
+
+  // Sincroniza Usuarios
+  if (data.usuarios && Array.isArray(data.usuarios)) {
+    const sheet = ss.getSheetByName("Usuarios");
+    if (sheet) {
+      if (sheet.getLastRow() > 1) {
+        sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).clearContent();
+      }
+      data.usuarios.forEach(u => {
+        sheet.appendRow([u.id, u.nome, u.email, u.senha || "prof123", u.perfil, u.ativo !== false ? "TRUE" : "FALSE"]);
+      });
+    }
+  }
+
+  // Sincroniza Conselhos
+  if (data.conselhos && Array.isArray(data.conselhos)) {
+    const sheet = ss.getSheetByName("Conselhos");
+    if (sheet) {
+      if (sheet.getLastRow() > 1) {
+        sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).clearContent();
+      }
+      data.conselhos.forEach(c => {
+        sheet.appendRow([c.id, c.titulo, c.ano, c.trimestre, c.turma_id, c.data_reuniao, c.status]);
+      });
+    }
+  }
+
+  // Sincroniza Permissoes
+  if (data.permissoes && Array.isArray(data.permissoes)) {
+    const sheet = ss.getSheetByName("Permissoes");
+    if (sheet) {
+      if (sheet.getLastRow() > 1) {
+        sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).clearContent();
+      }
+      data.permissoes.forEach(p => {
+        sheet.appendRow([p.id || ("perm_" + Utilities.getUuid().slice(0, 6)), p.usuario_id, p.conselho_id, p.disciplina_id, p.liberado ? "TRUE" : "FALSE"]);
+      });
+    }
+  }
+
+  // Sincroniza RegistrosAta
+  if (data.registros && Array.isArray(data.registros)) {
+    const sheet = ss.getSheetByName("RegistrosAta");
+    if (sheet) {
+      if (sheet.getLastRow() > 1) {
+        sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).clearContent();
+      }
+      data.registros.forEach(r => {
+        sheet.appendRow([
+          r.id || ("reg_" + Utilities.getUuid().slice(0, 6)),
+          r.conselho_id,
+          r.aluno_id,
+          r.disciplina_id,
+          r.usuario_id,
+          Number(r.dificuldade_aprendizagem) ? 1 : 0,
+          Number(r.problema_atitude) ? 1 : 0,
+          Number(r.irregularidade_frequencia) ? 1 : 0,
+          Number(r.media_abaixo_7) ? 1 : 0,
+          r.atualizado_em || new Date().toISOString()
+        ]);
+      });
+    }
+  }
+
+  return {
+    success: true,
+    message: "Banco de dados sincronizado e salvo com sucesso na sua Planilha Google!"
+  };
 }

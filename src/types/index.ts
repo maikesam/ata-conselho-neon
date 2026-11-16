@@ -100,6 +100,7 @@ export interface AppConfig {
   subtituloEscola: string;
   logoEsquerdaUrl?: string; // Base64 data URL ou link HTTPS
   logoDireitaUrl?: string;  // Base64 data URL ou link HTTPS
+  googleScriptUrl?: string; // URL do Web App do Google Apps Script
 }
 
 export interface BackupData {
@@ -124,4 +125,8 @@ export interface ApiResponse<T = any> {
   user?: Usuario;
   id?: string;
   turmaId?: string;
+  scriptUrl?: string;
+  isConfigured?: boolean;
+  latencyMs?: number;
+  code?: string;
 }

@@ -9,7 +9,7 @@ import {
   generateDarkerColor 
 } from "@/lib/settings";
 import { fetchApi } from "@/lib/api";
-import { getStoredUser, setStoredUser } from "@/lib/auth";
+import { getStoredUser } from "@/lib/auth";
 import { AppConfig, Usuario } from "@/types";
 import { 
   Palette, 
@@ -27,14 +27,21 @@ import {
   Sliders, 
   Building, 
   ShieldCheck, 
-  ArrowRight,
   FileCheck,
-  CheckCircle2
+  CheckCircle2,
+  Database,
+  FileSpreadsheet,
+  Download,
+  AlertTriangle,
+  Lock,
+  Layers,
+  Cloud,
+  ExternalLink
 } from "lucide-react";
 
 export default function ConfiguracoesPage() {
   const currentConfig = useSettings();
-  const [activeTab, setActiveTab] = useState<"logos" | "cores" | "senhas">("logos");
+  const [activeTab, setActiveTab] = useState<"logos" | "cores" | "senhas" | "planilha" | "zerar">("logos");
 
   // Estados de Configuração Visual
   const [nomeEscola, setNomeEscola] = useState(currentConfig.nomeEscola || "");
@@ -70,6 +77,28 @@ export default function ConfiguracoesPage() {
   const [salvandoOutraSenha, setSalvandoOutraSenha] = useState(false);
   const [senhaCopiada, setSenhaCopiada] = useState(false);
 
+  // Estados do Google Planilhas
+  const [scriptUrl, setScriptUrl] = useState("");
+  const [statusPlanilha, setStatusPlanilha] = useState<"verificando" | "conectado" | "local" | "erro">("verificando");
+  const [latenciaPlanilha, setLatenciaPlanilha] = useState<number | null>(null);
+  const [testandoConexao, setTestandoConexao] = useState(false);
+  const [salvandoUrlPlanilha, setSalvandoUrlPlanilha] = useState(false);
+  const [sincronizandoBanco, setSincronizandoBanco] = useState(false);
+  const [copiouCodigoScript, setCopiouCodigoScript] = useState(false);
+  const [copiandoCodigo, setCopiandoCodigo] = useState(false);
+
+  // Estados de Zerar o Sistema
+  const [textoConfirmacaoZerar, setTextoConfirmacaoZerar] = useState("");
+  const [zerandoSistema, setZerandoSistema] = useState(false);
+  const [contagens, setContagens] = useState({
+    turmas: 0,
+    alunos: 0,
+    conselhos: 0,
+    disciplinas: 0,
+    professores: 0,
+  });
+  const [carregandoContagens, setCarregandoContagens] = useState(false);
+
   // Refs para inputs de arquivo
   const fileInputEsquerdaRef = useRef<HTMLInputElement>(null);
   const fileInputDireitaRef = useRef<HTMLInputElement>(null);
@@ -78,6 +107,8 @@ export default function ConfiguracoesPage() {
   useEffect(() => {
     setCurrentUser(getStoredUser());
     carregarUsuarios();
+    carregarConfigPlanilha();
+    carregarContagens();
   }, []);
 
   // Sincronizar estados com as configurações salvas
@@ -88,6 +119,9 @@ export default function ConfiguracoesPage() {
     setLogoDireita(currentConfig.logoDireitaUrl || "");
     setCorPrimaria(currentConfig.corPrimaria || "#0284c7");
     setCorPrimariaEscura(currentConfig.corPrimariaEscura || "#0c4a6e");
+    if (currentConfig.googleScriptUrl && !scriptUrl) {
+      setScriptUrl(currentConfig.googleScriptUrl);
+    }
   }, [currentConfig]);
 
   const carregarUsuarios = async () => {
@@ -97,15 +131,51 @@ export default function ConfiguracoesPage() {
       if (res.success && res.data?.usuarios) {
         setUsuarios(res.data.usuarios);
         if (res.data.usuarios.length > 0 && !usuarioSelecionadoId) {
-          // Seleciona um professor padrão se houver
           const prof = res.data.usuarios.find(u => u.perfil === "PROFESSOR") || res.data.usuarios[0];
           setUsuarioSelecionadoId(prof.id);
         }
       }
     } catch {
-      // Ignora falha silenciosa no carregamento inicial
+      // Falha silenciosa
     } finally {
       setCarregandoUsuarios(false);
+    }
+  };
+
+  const carregarConfigPlanilha = async () => {
+    try {
+      const res = await fetchApi<{ scriptUrl: string; isConfigured: boolean; mode: string }>("GET_SHEETS_CONFIG");
+      if (res.success) {
+        if (res.scriptUrl) {
+          setScriptUrl(res.scriptUrl);
+        }
+        setStatusPlanilha(res.isConfigured ? "conectado" : "local");
+      } else {
+        setStatusPlanilha("local");
+      }
+    } catch {
+      setStatusPlanilha("local");
+    }
+  };
+
+  const carregarContagens = async () => {
+    setCarregandoContagens(true);
+    try {
+      const res = await fetchApi<any>("GET_INITIAL_DATA");
+      if (res.success && res.data) {
+        const d = res.data;
+        setContagens({
+          turmas: d.turmas?.length || 0,
+          alunos: d.alunos?.length || 0,
+          conselhos: d.conselhos?.length || 0,
+          disciplinas: d.disciplinas?.length || 0,
+          professores: (d.usuarios || []).filter((u: any) => u.perfil === "PROFESSOR").length,
+        });
+      }
+    } catch {
+      // Ignora falha silenciosa
+    } finally {
+      setCarregandoContagens(false);
     }
   };
 
@@ -338,6 +408,153 @@ export default function ConfiguracoesPage() {
     }
   };
 
+  // Salvar URL da Planilha Google
+  const handleSalvarUrlPlanilha = async () => {
+    setSalvandoUrlPlanilha(true);
+    try {
+      const res = await fetchApi("SAVE_SHEETS_URL", { scriptUrl });
+      if (res.success) {
+        saveStoredSettings({ ...currentConfig, googleScriptUrl: scriptUrl });
+        setAlerta({ tipo: "ok", texto: res.message || "URL da planilha salva com sucesso!" });
+        if (scriptUrl) {
+          handleTestarConexao();
+        } else {
+          setStatusPlanilha("local");
+        }
+      } else {
+        setAlerta({ tipo: "erro", texto: res.message || "Erro ao salvar a URL." });
+      }
+    } catch {
+      setAlerta({ tipo: "erro", texto: "Falha ao salvar URL da planilha." });
+    } finally {
+      setSalvandoUrlPlanilha(false);
+    }
+  };
+
+  // Testar Conexão com a Planilha Google
+  const handleTestarConexao = async () => {
+    setTestandoConexao(true);
+    try {
+      const res = await fetchApi("TEST_SHEETS_CONNECTION", { scriptUrl });
+      if (res.success) {
+        setStatusPlanilha("conectado");
+        setLatenciaPlanilha(res.latencyMs || null);
+        setAlerta({ tipo: "ok", texto: res.message || "Conexão bem-sucedida com a Planilha Google!" });
+      } else {
+        setStatusPlanilha("erro");
+        setAlerta({ tipo: "erro", texto: res.message || "Falha na conexão com a planilha." });
+      }
+    } catch {
+      setStatusPlanilha("erro");
+      setAlerta({ tipo: "erro", texto: "Não foi possível conectar com a planilha." });
+    } finally {
+      setTestandoConexao(false);
+    }
+  };
+
+  // Salvar e Sincronizar Banco de Dados na Planilha Google
+  const handleSincronizarBancoComPlanilha = async () => {
+    setSincronizandoBanco(true);
+    try {
+      const res = await fetchApi("SYNC_DATABASE_TO_SHEETS", { scriptUrl });
+      if (res.success) {
+        setAlerta({ 
+          tipo: "ok", 
+          texto: res.message || "Banco de dados completo salvo e sincronizado na Planilha Google!" 
+        });
+        carregarContagens();
+      } else {
+        setAlerta({ tipo: "erro", texto: res.message || "Erro ao sincronizar com a planilha." });
+      }
+    } catch {
+      setAlerta({ tipo: "erro", texto: "Falha de comunicação ao sincronizar dados com a Planilha Google." });
+    } finally {
+      setSincronizandoBanco(false);
+    }
+  };
+
+  // Baixar Backup JSON do Banco de Dados
+  const handleBaixarBackup = async () => {
+    try {
+      const res = await fetchApi("SYNC_DATABASE_TO_SHEETS", { scriptUrl });
+      if (res.data) {
+        const jsonStr = JSON.stringify(res.data, null, 2);
+        const blob = new Blob([jsonStr], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `backup_banco_escola_${new Date().toISOString().slice(0, 10)}.json`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        setAlerta({ tipo: "ok", texto: "Cópia do banco de dados baixada com sucesso!" });
+      }
+    } catch {
+      setAlerta({ tipo: "erro", texto: "Erro ao gerar arquivo de backup." });
+    }
+  };
+
+  // Copiar Código do Apps Script
+  const handleCopiarCodigoAppsScript = async () => {
+    setCopiandoCodigo(true);
+    try {
+      const res = await fetchApi<{ code: string }>("GET_CODE_GS");
+      if (res.success && res.code) {
+        await navigator.clipboard.writeText(res.code);
+        setCopiouCodigoScript(true);
+        setTimeout(() => setCopiouCodigoScript(false), 4000);
+        setAlerta({ tipo: "ok", texto: "Código do Google Apps Script copiado para a área de transferência!" });
+      } else {
+        setAlerta({ tipo: "erro", texto: "Não foi possível carregar o código para cópia." });
+      }
+    } catch {
+      setAlerta({ tipo: "erro", texto: "Erro ao copiar código." });
+    } finally {
+      setCopiandoCodigo(false);
+    }
+  };
+
+  // Zerar Todo o Sistema Operacional
+  const handleZerarSistema = async () => {
+    if (textoConfirmacaoZerar.trim().toUpperCase() !== "ZERAR") {
+      setAlerta({ tipo: "erro", texto: "Por favor, digite exatamente a palavra ZERAR para confirmar." });
+      return;
+    }
+
+    const confirmado = window.confirm(
+      "CONFIRMAÇÃO CRÍTICA:\n\n" +
+      "Você tem certeza que deseja zerar o sistema?\n\n" +
+      "• TODAS as turmas, alunos, conselhos e registros de atas serão apagados permanentemente.\n" +
+      "• Todas as DISCIPLINAS cadastradas serão MANTIDAS.\n" +
+      "• Todos os PROFESSORES cadastrados serão MANTIDOS.\n" +
+      "• O usuário de COORDENADOR NUNCA será apagado.\n\n" +
+      "Deseja prosseguir com o zeramento?"
+    );
+
+    if (!confirmado) return;
+
+    setZerandoSistema(true);
+    try {
+      const res = await fetchApi("RESET_SYSTEM");
+      if (res.success) {
+        setAlerta({
+          tipo: "ok",
+          texto: res.message || "Sistema zerado com sucesso! Turmas e atas foram apagadas. Disciplinas, professores e o coordenador foram mantidos."
+        });
+        setTextoConfirmacaoZerar("");
+        carregarContagens();
+        carregarUsuarios();
+      } else {
+        setAlerta({ tipo: "erro", texto: res.message || "Erro ao zerar sistema." });
+      }
+    } catch {
+      setAlerta({ tipo: "erro", texto: "Erro de comunicação ao zerar o sistema." });
+    } finally {
+      setZerandoSistema(false);
+    }
+  };
+
   const usuarioSelecionado = usuarios.find(u => u.id === usuarioSelecionadoId);
   const usuariosFiltrados = usuarios.filter(u => 
     u.nome.toLowerCase().includes(buscaUsuario.toLowerCase()) || 
@@ -358,7 +575,7 @@ export default function ConfiguracoesPage() {
           <div>
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Configurações do Sistema</h1>
             <p className="text-xs sm:text-sm text-white/80 mt-0.5">
-              Personalize os logotipos da Ata de Conselho, seletor de cores do sistema e redefinição de senhas.
+              Personalize os logotipos da Ata, cores do sistema, banco de dados Google Planilhas e senhas de acesso.
             </p>
           </div>
         </div>
@@ -401,31 +618,31 @@ export default function ConfiguracoesPage() {
       <div className="flex border-b border-slate-200 bg-white rounded-xl p-1.5 shadow-sm gap-1 overflow-x-auto">
         <button
           onClick={() => setActiveTab("logos")}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer whitespace-nowrap ${
+          className={`flex items-center gap-2 px-3.5 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer whitespace-nowrap ${
             activeTab === "logos"
               ? "bg-slate-900 text-white shadow-sm"
               : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
           }`}
         >
           <ImageIcon className="w-4 h-4" />
-          Logos no Relatório (Ata Oficial)
+          Logos no Relatório
         </button>
 
         <button
           onClick={() => setActiveTab("cores")}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer whitespace-nowrap ${
+          className={`flex items-center gap-2 px-3.5 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer whitespace-nowrap ${
             activeTab === "cores"
               ? "bg-slate-900 text-white shadow-sm"
               : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
           }`}
         >
           <Palette className="w-4 h-4" />
-          Cores & Tema do Sistema
+          Cores do Sistema
         </button>
 
         <button
           onClick={() => setActiveTab("senhas")}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer whitespace-nowrap ${
+          className={`flex items-center gap-2 px-3.5 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer whitespace-nowrap ${
             activeTab === "senhas"
               ? "bg-slate-900 text-white shadow-sm"
               : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
@@ -433,6 +650,30 @@ export default function ConfiguracoesPage() {
         >
           <Key className="w-4 h-4" />
           Redefinição de Senhas
+        </button>
+
+        <button
+          onClick={() => setActiveTab("planilha")}
+          className={`flex items-center gap-2 px-3.5 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer whitespace-nowrap ${
+            activeTab === "planilha"
+              ? "bg-emerald-800 text-white shadow-sm"
+              : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+          }`}
+        >
+          <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+          Google Planilhas (Banco de Dados)
+        </button>
+
+        <button
+          onClick={() => setActiveTab("zerar")}
+          className={`flex items-center gap-2 px-3.5 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer whitespace-nowrap ${
+            activeTab === "zerar"
+              ? "bg-red-800 text-white shadow-sm"
+              : "text-red-700 hover:text-red-900 hover:bg-red-50"
+          }`}
+        >
+          <AlertTriangle className="w-4 h-4 text-amber-500" />
+          Zerar Sistema (Reiniciar Ano)
         </button>
       </div>
 
@@ -1188,6 +1429,350 @@ export default function ConfiguracoesPage() {
                   </button>
                 </div>
               </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          ABA 4: GOOGLE PLANILHAS (BANCO DE DADOS EM NUVEM)
+         ========================================================================= */}
+      {activeTab === "planilha" && (
+        <div className="space-y-6">
+          {/* Banner de Status da Conexão */}
+          <div className={`p-5 rounded-2xl border shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 ${
+            statusPlanilha === "conectado" 
+              ? "bg-emerald-50/80 border-emerald-200 text-emerald-900"
+              : statusPlanilha === "erro"
+              ? "bg-red-50 border-red-200 text-red-900"
+              : "bg-sky-50 border-sky-200 text-sky-900"
+          }`}>
+            <div className="flex items-center gap-3.5">
+              <div className={`w-12 h-12 rounded-xl flex items-center justify-center shadow-inner ${
+                statusPlanilha === "conectado"
+                  ? "bg-emerald-600 text-white"
+                  : statusPlanilha === "erro"
+                  ? "bg-red-600 text-white"
+                  : "bg-sky-600 text-white"
+              }`}>
+                <FileSpreadsheet className="w-6 h-6" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="font-bold text-base">
+                    {statusPlanilha === "conectado" 
+                      ? "Conectado ao Google Planilhas" 
+                      : statusPlanilha === "erro"
+                      ? "Falha ao Conectar à Planilha"
+                      : "Modo de Banco de Dados Local (Em Memória)"}
+                  </h2>
+                  <span className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded-full ${
+                    statusPlanilha === "conectado"
+                      ? "bg-emerald-200 text-emerald-900"
+                      : statusPlanilha === "erro"
+                      ? "bg-red-200 text-red-900"
+                      : "bg-sky-200 text-sky-900"
+                  }`}>
+                    {statusPlanilha === "conectado" ? "Online" : statusPlanilha === "erro" ? "Erro" : "Local"}
+                  </span>
+                </div>
+                <p className="text-xs opacity-80 mt-0.5">
+                  {statusPlanilha === "conectado"
+                    ? `Sincronização ativa com o Google Drive via Apps Script${latenciaPlanilha ? ` • Resposta em ${latenciaPlanilha}ms` : ""}.`
+                    : statusPlanilha === "erro"
+                    ? "A URL informada não respondeu aos testes de conexão. Verifique se o Web App foi implantado com 'Quem tem acesso: Qualquer pessoa'."
+                    : "O sistema está operando localmente. Configure sua planilha do Google Drive para armazenamento permanente na nuvem."}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 self-end sm:self-center">
+              <button
+                type="button"
+                onClick={handleTestarConexao}
+                disabled={testandoConexao || !scriptUrl}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-white border border-slate-200 shadow-sm hover:bg-slate-50 transition cursor-pointer disabled:opacity-50 text-slate-700"
+              >
+                {testandoConexao ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                Testar Conexão
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            {/* Coluna 1 e 2: Configuração da URL e Ações de Sincronização */}
+            <div className="lg:col-span-2 space-y-6">
+              {/* Card de Configuração da URL */}
+              <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-5">
+                <div>
+                  <h3 className="font-bold text-slate-800 text-base flex items-center gap-2">
+                    <Cloud className="w-5 h-5 text-emerald-600" />
+                    Configuração da URL da Planilha Google (Apps Script Web App)
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Informe a URL gerada na implantação do aplicativo Web no Google Apps Script vinculado à sua planilha.
+                  </p>
+                </div>
+
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
+                      URL do Web App do Google Apps Script
+                    </label>
+                    <input
+                      type="url"
+                      value={scriptUrl}
+                      onChange={(e) => setScriptUrl(e.target.value)}
+                      placeholder="https://script.google.com/macros/s/AKfycbx.../exec"
+                      className="w-full text-xs font-mono px-3.5 py-2.5 rounded-lg border border-slate-300 focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600 outline-none"
+                    />
+                    <span className="text-[11px] text-slate-400 mt-1 block">
+                      A URL deve terminar com <strong className="font-mono">/exec</strong>.
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => { setScriptUrl(""); handleSalvarUrlPlanilha(); }}
+                      className="text-xs text-slate-500 hover:text-slate-800 transition"
+                    >
+                      Limpar URL (Usar Modo Local)
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleSalvarUrlPlanilha}
+                      disabled={salvandoUrlPlanilha}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg shadow-sm hover:shadow transition cursor-pointer disabled:opacity-60"
+                    >
+                      {salvandoUrlPlanilha ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                      Salvar URL da Planilha
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Card de Sincronização / Salvar Banco de Dados */}
+              <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+                <div>
+                  <h3 className="font-bold text-slate-800 text-base flex items-center gap-2">
+                    <Database className="w-5 h-5 text-sky-600" />
+                    Salvar Banco de Dados na Planilha Google
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Grave todos os dados atuais do sistema (disciplinas, turmas, alunos, professores, conselhos e registros) diretamente na sua planilha Google Drive.
+                  </p>
+                </div>
+
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                  <div>
+                    <span className="font-bold text-slate-800 text-sm block">Sincronização Completa com o Google Planilhas</span>
+                    <span className="text-xs text-slate-500 block mt-0.5">
+                      Envia as {contagens.disciplinas} disciplinas, {contagens.turmas} turmas, {contagens.alunos} alunos e {contagens.professores} professores para as abas correspondentes.
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleSincronizarBancoComPlanilha}
+                    disabled={sincronizandoBanco || !scriptUrl}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg shadow-sm hover:shadow transition cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  >
+                    {sincronizandoBanco ? <RefreshCw className="w-4 h-4 animate-spin" /> : <FileSpreadsheet className="w-4 h-4" />}
+                    Salvar na Planilha Google
+                  </button>
+                </div>
+
+                <div className="flex justify-end pt-2">
+                  <button
+                    type="button"
+                    onClick={handleBaixarBackup}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition cursor-pointer border border-slate-200"
+                  >
+                    <Download className="w-4 h-4 text-slate-500" />
+                    Baixar Cópia do Banco de Dados (Backup JSON)
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Coluna 3: Guia Rápido e Código Apps Script */}
+            <div className="space-y-4">
+              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+                <h3 className="font-bold text-slate-800 text-sm flex items-center gap-2">
+                  <ExternalLink className="w-4 h-4 text-emerald-600" />
+                  Passo a Passo de Configuração
+                </h3>
+                
+                <ol className="text-xs text-slate-600 space-y-2.5 list-decimal pl-4">
+                  <li>Crie uma nova planilha no seu Google Drive (ex: <em>Banco Ata Conselho</em>).</li>
+                  <li>Acesse o menu <strong>Extensões</strong> &gt; <strong>Apps Script</strong>.</li>
+                  <li>Cole o código oficial do backend do sistema no editor.</li>
+                  <li>Execute a função <strong className="font-mono text-emerald-700">setupInitialSheets</strong> para criar as 7 abas.</li>
+                  <li>Clique em <strong>Implantar</strong> &gt; <strong>Nova implantação</strong> &gt; <strong>App da Web</strong> (com acesso: <em>Qualquer pessoa</em>).</li>
+                  <li>Copie a URL do Web App gerada e cole no campo ao lado.</li>
+                </ol>
+
+                <div className="pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={handleCopiarCodigoAppsScript}
+                    disabled={copiandoCodigo}
+                    className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 transition cursor-pointer"
+                  >
+                    {copiouCodigoScript ? (
+                      <>
+                        <Check className="w-4 h-4 text-emerald-600" />
+                        Código Copiado!
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-4 h-4 text-slate-600" />
+                        Copiar Código do Google Apps Script
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* Estrutura das 7 Abas */}
+              <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 text-xs space-y-2">
+                <span className="font-bold text-slate-700 uppercase tracking-wider text-[10px] block">
+                  Estrutura das 7 Abas na Planilha:
+                </span>
+                <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px] text-slate-600">
+                  <span className="p-1 rounded bg-white border border-slate-200">1. Usuarios</span>
+                  <span className="p-1 rounded bg-white border border-slate-200">2. Disciplinas</span>
+                  <span className="p-1 rounded bg-white border border-slate-200">3. Turmas</span>
+                  <span className="p-1 rounded bg-white border border-slate-200">4. Alunos</span>
+                  <span className="p-1 rounded bg-white border border-slate-200">5. Conselhos</span>
+                  <span className="p-1 rounded bg-white border border-slate-200">6. Permissoes</span>
+                  <span className="p-1 rounded bg-white border border-slate-200 col-span-2">7. RegistrosAta</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          ABA 5: ZERAR SISTEMA / REINICIAR ANO LETIVO (ÁREA CRÍTICA)
+         ========================================================================= */}
+      {activeTab === "zerar" && (
+        <div className="space-y-6">
+          {/* Card Principal de Perigo / Limpeza */}
+          <div className="bg-white rounded-2xl border-2 border-red-300 shadow-sm overflow-hidden">
+            <div className="bg-red-600 text-white p-6 flex items-start gap-4">
+              <div className="w-12 h-12 rounded-xl bg-white/20 flex items-center justify-center flex-shrink-0 border border-white/30 shadow-inner">
+                <AlertTriangle className="w-6 h-6 text-white" />
+              </div>
+              <div>
+                <h2 className="text-lg font-bold">Zerar Dados do Sistema & Reinício de Ano Letivo</h2>
+                <p className="text-xs text-red-100 mt-1 leading-relaxed">
+                  Esta funcionalidade apaga todas as turmas, alunos matriculados, reuniões de conselho e registros de atas escolares para iniciar um novo ciclo letivo. As disciplinas cadastradas e os professores são preservados, e o usuário do coordenador <strong>nunca pode ser apagado</strong>.
+                </p>
+              </div>
+            </div>
+
+            <div className="p-6 space-y-6">
+              {/* Comparativo: O que é apagado vs O que é preservado */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* O QUE SERÁ APAGADO */}
+                <div className="p-4 rounded-xl border border-red-200 bg-red-50/70 space-y-2.5">
+                  <span className="text-xs font-bold text-red-800 uppercase tracking-wider flex items-center gap-1.5">
+                    <Trash2 className="w-4 h-4 text-red-600" />
+                    O que será APAGADO permanentemente:
+                  </span>
+                  <ul className="text-xs text-red-900 space-y-1.5 pl-2">
+                    <li className="flex items-center gap-2">
+                      <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
+                      <strong>Todas as Turmas</strong> ({contagens.turmas} cadastradas atualmente)
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
+                      <strong>Todos os Alunos</strong> ({contagens.alunos} matriculados atualmente)
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
+                      <strong>Todos os Conselhos de Classe</strong> ({contagens.conselhos} instâncias)
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
+                      <strong>Todas as Permissões e Liberações</strong> de preenchimento
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
+                      <strong>Todos os Registros e Notas da Ata</strong> (indisciplina, frequência, dificuldades)
+                    </li>
+                  </ul>
+                </div>
+
+                {/* O QUE SERÁ PRESERVADO */}
+                <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/70 space-y-2.5">
+                  <span className="text-xs font-bold text-emerald-800 uppercase tracking-wider flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                    O que será PRESERVADO intacto:
+                  </span>
+                  <ul className="text-xs text-emerald-900 space-y-1.5 pl-2">
+                    <li className="flex items-center gap-2">
+                      <Check className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+                      <strong>Todas as Disciplinas Cadastradas</strong> ({contagens.disciplinas} matérias oficiais)
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Check className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+                      <strong>Todos os Professores Cadastrados</strong> ({contagens.professores} docentes)
+                    </li>
+                    <li className="flex items-center gap-2 font-bold text-emerald-950 bg-emerald-100/70 p-1.5 rounded border border-emerald-300">
+                      <Lock className="w-4 h-4 text-emerald-700 flex-shrink-0" />
+                      O Usuário do Coordenador (ADMIN) NUNCA PODE SER APAGADO!
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Check className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+                      Configurações visuais, logotipo e paleta de cores
+                    </li>
+                  </ul>
+                </div>
+              </div>
+
+              {/* Confirmação de Segurança por Palavra-Chave */}
+              <div className="pt-4 border-t border-slate-200 max-w-xl mx-auto text-center space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-800 uppercase tracking-wider mb-1">
+                    Confirmação de Segurança
+                  </label>
+                  <p className="text-xs text-slate-500 mb-3">
+                    Para habilitar o botão de exclusão, digite a palavra <strong className="text-red-600 font-mono text-sm">ZERAR</strong> no campo abaixo:
+                  </p>
+                  <input
+                    type="text"
+                    value={textoConfirmacaoZerar}
+                    onChange={(e) => setTextoConfirmacaoZerar(e.target.value.toUpperCase())}
+                    placeholder="DIGITE ZERAR"
+                    maxLength={10}
+                    className="w-48 mx-auto text-center font-mono font-bold text-base px-3 py-2 rounded-lg border-2 border-slate-300 focus:border-red-600 outline-none uppercase tracking-widest"
+                  />
+                </div>
+
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    onClick={handleZerarSistema}
+                    disabled={textoConfirmacaoZerar.trim().toUpperCase() !== "ZERAR" || zerandoSistema}
+                    className="inline-flex items-center justify-center gap-2 px-8 py-3 rounded-xl text-xs font-bold text-white shadow-md transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed bg-red-600 hover:bg-red-700 active:bg-red-800"
+                  >
+                    {zerandoSistema ? (
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Trash2 className="w-4 h-4" />
+                    )}
+                    Zerar Todo o Sistema (Apagar Turmas e Registros)
+                  </button>
+                  <span className="block text-[11px] text-slate-400 mt-2">
+                    Esta ação não afeta disciplinas, professores nem o usuário coordenador.
+                  </span>
+                </div>
+              </div>
             </div>
           </div>
         </div>

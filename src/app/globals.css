@@ -2,10 +2,31 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --color-primary: #0284c7;
+  --color-primary-dark: #0c4a6e;
+}
+
 @layer base {
   body {
     @apply bg-slate-50 text-slate-900 antialiased;
   }
+}
+
+.bg-theme-primary {
+  background-color: var(--color-primary);
+}
+
+.bg-theme-primary-dark {
+  background-color: var(--color-primary-dark);
+}
+
+.text-theme-primary {
+  color: var(--color-primary);
+}
+
+.border-theme-primary {
+  border-color: var(--color-primary);
 }
 
 /* ==========================================================================

@@ -40,6 +40,24 @@ export const TEMAS_PREDEFINIDOS = [
     corPrimariaEscura: "#0f172a",
     corBadge: "bg-slate-200 text-slate-800",
   },
+  {
+    nome: "Roxo / Ametista",
+    corPrimaria: "#7c3aed",
+    corPrimariaEscura: "#3b0764",
+    corBadge: "bg-purple-100 text-purple-800",
+  },
+  {
+    nome: "Azul Petróleo / Teal",
+    corPrimaria: "#0d9488",
+    corPrimariaEscura: "#134e4a",
+    corBadge: "bg-teal-100 text-teal-800",
+  },
+  {
+    nome: "Laranja Âmbar",
+    corPrimaria: "#ea580c",
+    corPrimariaEscura: "#7c2d12",
+    corBadge: "bg-orange-100 text-orange-800",
+  },
 ];
 
 export const CONFIG_PADRAO: AppConfig = {
@@ -52,19 +70,63 @@ export const CONFIG_PADRAO: AppConfig = {
   logoDireitaUrl: "",
 };
 
+/**
+ * Converte cor HEX para uma versão escurecida (para cabeçalhos, gradientes e bordas)
+ */
+export function generateDarkerColor(hex: string, percent = 35): string {
+  let cleanHex = hex.replace("#", "");
+  if (cleanHex.length === 3) {
+    cleanHex = cleanHex.split("").map((c) => c + c).join("");
+  }
+  if (cleanHex.length !== 6) return "#0c4a6e";
+
+  const num = parseInt(cleanHex, 16);
+  let r = (num >> 16);
+  let g = ((num >> 8) & 0x00ff);
+  let b = (num & 0x0000ff);
+
+  const factor = (100 - percent) / 100;
+  r = Math.max(0, Math.floor(r * factor));
+  g = Math.max(0, Math.floor(g * factor));
+  b = Math.max(0, Math.floor(b * factor));
+
+  return `#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1)}`;
+}
+
+/**
+ * Aplica as variáveis CSS personalizadas no elemento raiz do documento
+ */
+export function applyThemeToCss(config: AppConfig): void {
+  if (typeof document === "undefined") return;
+  const root = document.documentElement;
+  if (config.corPrimaria) {
+    root.style.setProperty("--color-primary", config.corPrimaria);
+  }
+  if (config.corPrimariaEscura) {
+    root.style.setProperty("--color-primary-dark", config.corPrimariaEscura);
+  }
+}
+
 export function getStoredSettings(): AppConfig {
   if (typeof window === "undefined") return CONFIG_PADRAO;
   try {
     const data = localStorage.getItem(SETTINGS_KEY);
-    if (!data) return CONFIG_PADRAO;
-    return { ...CONFIG_PADRAO, ...JSON.parse(data) };
+    if (!data) {
+      applyThemeToCss(CONFIG_PADRAO);
+      return CONFIG_PADRAO;
+    }
+    const parsed = { ...CONFIG_PADRAO, ...JSON.parse(data) };
+    applyThemeToCss(parsed);
+    return parsed;
   } catch {
+    applyThemeToCss(CONFIG_PADRAO);
     return CONFIG_PADRAO;
   }
 }
 
 export function saveStoredSettings(config: AppConfig): void {
   if (typeof window === "undefined") return;
+  applyThemeToCss(config);
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(config));
   window.dispatchEvent(new CustomEvent("app-settings-changed", { detail: config }));
 }
@@ -73,13 +135,18 @@ export function useSettings(): AppConfig {
   const [config, setConfig] = useState<AppConfig>(CONFIG_PADRAO);
 
   useEffect(() => {
-    setConfig(getStoredSettings());
+    const current = getStoredSettings();
+    setConfig(current);
+    applyThemeToCss(current);
 
     const handleUpdate = (e: any) => {
       if (e.detail) {
         setConfig(e.detail);
+        applyThemeToCss(e.detail);
       } else {
-        setConfig(getStoredSettings());
+        const updated = getStoredSettings();
+        setConfig(updated);
+        applyThemeToCss(updated);
       }
     };
 

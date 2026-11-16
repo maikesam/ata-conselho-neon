@@ -80,6 +80,10 @@ function handleRequest(e) {
         responseData = deleteItem("Usuarios", body.id);
         break;
 
+      case "RESET_PASSWORD":
+        responseData = resetUserPassword(body.usuarioId, body.novaSenha, body.senhaAtual);
+        break;
+
       case "SAVE_CONSELHO":
         responseData = saveItem("Conselhos", body.data);
         break;
@@ -575,4 +579,43 @@ function getConsolidatedAta(conselhoId) {
       professoresPreencheram
     }
   };
+}
+
+/**
+ * Redefine a senha de um usuário ou valida e altera a própria senha
+ */
+function resetUserPassword(usuarioId, novaSenha, senhaAtual) {
+  if (!usuarioId) return { success: false, message: "ID do usuário obrigatório" };
+  if (!novaSenha || String(novaSenha).trim().length < 4) {
+    return { success: false, message: "A nova senha deve ter no mínimo 4 caracteres" };
+  }
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName("Usuarios");
+  if (!sheet) return { success: false, message: "Aba Usuarios não encontrada" };
+
+  const data = sheet.getDataRange().getValues();
+  const headers = data[0].map(h => String(h).trim());
+  const idCol = headers.indexOf("id");
+  const senhaCol = headers.indexOf("senha");
+  const nomeCol = headers.indexOf("nome");
+
+  if (idCol === -1 || senhaCol === -1) {
+    return { success: false, message: "Estrutura da planilha de Usuários inválida" };
+  }
+
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][idCol]) === String(usuarioId)) {
+      if (senhaAtual !== undefined && senhaAtual !== null && String(senhaAtual).trim() !== "") {
+        if (String(data[i][senhaCol]).trim() !== String(senhaAtual).trim()) {
+          return { success: false, message: "A senha atual informada está incorreta" };
+        }
+      }
+      sheet.getRange(i + 1, senhaCol + 1).setValue(String(novaSenha).trim());
+      const nome = nomeCol > -1 ? data[i][nomeCol] : "Usuário";
+      return { success: true, message: "Senha de " + nome + " redefinida com sucesso!" };
+    }
+  }
+
+  return { success: false, message: "Usuário não encontrado" };
 }

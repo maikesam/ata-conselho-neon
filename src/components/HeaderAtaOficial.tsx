@@ -16,15 +16,15 @@ export default function HeaderAtaOficial({ conselho, turma }: Props) {
     <div className="border border-slate-800 bg-white p-4 mb-4 text-slate-900">
       <div className="flex items-center justify-between pb-3 border-b border-slate-300 gap-4">
         {/* Logo Canto Superior Esquerdo */}
-        <div className="w-24 h-16 flex items-center justify-center flex-shrink-0">
+        <div className="w-28 h-16 flex items-center justify-center flex-shrink-0">
           {config.logoEsquerdaUrl ? (
             <img
               src={config.logoEsquerdaUrl}
               alt="Logo Esquerda"
-              className="max-h-16 max-w-24 object-contain"
+              className="max-h-16 max-w-28 object-contain"
             />
           ) : (
-            <div className="w-16 h-14 border border-dashed border-slate-300 rounded flex items-center justify-center text-[9px] text-slate-400 text-center p-1 no-print">
+            <div className="w-20 h-14 border border-dashed border-slate-300 rounded flex items-center justify-center text-[9px] text-slate-400 text-center p-1 no-print">
               Logo Esquerdo
             </div>
           )}
@@ -44,15 +44,15 @@ export default function HeaderAtaOficial({ conselho, turma }: Props) {
         </div>
 
         {/* Logo Canto Superior Direito */}
-        <div className="w-24 h-16 flex items-center justify-center flex-shrink-0">
+        <div className="w-28 h-16 flex items-center justify-center flex-shrink-0">
           {config.logoDireitaUrl ? (
             <img
               src={config.logoDireitaUrl}
               alt="Logo Direita"
-              className="max-h-16 max-w-24 object-contain"
+              className="max-h-16 max-w-28 object-contain"
             />
           ) : (
-            <div className="w-16 h-14 border border-dashed border-slate-300 rounded flex items-center justify-center text-[9px] text-slate-400 text-center p-1 no-print">
+            <div className="w-20 h-14 border border-dashed border-slate-300 rounded flex items-center justify-center text-[9px] text-slate-400 text-center p-1 no-print">
               Logo Direito
             </div>
           )}

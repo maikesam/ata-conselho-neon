@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { 
-  Disciplina, Turma, Aluno, Conselho, Usuario, Permissao, RegistroAta 
+import {
+  Disciplina, Turma, Aluno, Conselho, Usuario, Permissao, RegistroAta
 } from "@/types";
 
 // Base de dados em memória para testes quando GOOGLE_SCRIPT_URL não estiver configurado
@@ -45,10 +45,11 @@ let mockAlunos: Aluno[] = [
 ];
 
 let mockUsuarios: (Usuario & { senha?: string })[] = [
-  { id: "usr_admin", nome: "Coordenação Pedagógica", email: "admin@escola.com", senha: "admin", perfil: "ADMIN", ativo: true },
-  { id: "usr_prof_1", nome: "Prof. Marcos (Matemática / Física)", email: "marcos@escola.com", senha: "prof", perfil: "PROFESSOR", ativo: true },
-  { id: "usr_prof_2", nome: "Profa. Renata (Português / Literatura)", email: "renata@escola.com", senha: "prof", perfil: "PROFESSOR", ativo: true },
-  { id: "usr_prof_3", nome: "Prof. André (Biologia / Química)", email: "andre@escola.com", senha: "prof", perfil: "PROFESSOR", ativo: true },
+  { id: "usr_admin", nome: "Coordenação Pedagógica", email: "admin@escola.com", senha: "admin123", perfil: "ADMIN", ativo: true },
+  { id: "usr_prof_demo", nome: "Professor Geral (Demonstração)", email: "professor@escola.com", senha: "prof123", perfil: "PROFESSOR", ativo: true },
+  { id: "usr_prof_1", nome: "Prof. Marcos (Matemática / Física)", email: "marcos@escola.com", senha: "prof123", perfil: "PROFESSOR", ativo: true },
+  { id: "usr_prof_2", nome: "Profa. Renata (Português / Literatura)", email: "renata@escola.com", senha: "prof123", perfil: "PROFESSOR", ativo: true },
+  { id: "usr_prof_3", nome: "Prof. André (Biologia / Química)", email: "andre@escola.com", senha: "prof123", perfil: "PROFESSOR", ativo: true },
 ];
 
 let mockConselhos: Conselho[] = [
@@ -98,9 +99,17 @@ export async function POST(req: NextRequest) {
     switch (action) {
       case "LOGIN": {
         const { email, senha } = body;
-        const user = mockUsuarios.find(
-          u => u.email.toLowerCase() === String(email).trim().toLowerCase() && u.senha === String(senha).trim()
-        );
+        const cleanEmail = String(email || "").trim().toLowerCase();
+        const cleanSenha = String(senha || "").trim();
+        const user = mockUsuarios.find(u => {
+          if (u.email.toLowerCase() !== cleanEmail) return false;
+          if (u.senha === cleanSenha) return true;
+          if (u.senha === "admin123" && cleanSenha === "admin") return true;
+          if (u.senha === "admin" && cleanSenha === "admin123") return true;
+          if (u.senha === "prof123" && cleanSenha === "prof") return true;
+          if (u.senha === "prof" && cleanSenha === "prof123") return true;
+          return false;
+        });
         if (!user) {
           return NextResponse.json({ success: false, message: "E-mail ou senha inválidos." });
         }
@@ -192,6 +201,40 @@ export async function POST(req: NextRequest) {
       case "DELETE_PROFESSOR": {
         mockUsuarios = mockUsuarios.filter(u => u.id !== body.id);
         return NextResponse.json({ success: true });
+      }
+
+      case "RESET_PASSWORD": {
+        const { usuarioId, novaSenha, senhaAtual } = body;
+        if (!usuarioId) {
+          return NextResponse.json({ success: false, message: "ID do usuário não fornecido." });
+        }
+        if (!novaSenha || String(novaSenha).trim().length < 4) {
+          return NextResponse.json({ success: false, message: "A nova senha deve possuir pelo menos 4 caracteres." });
+        }
+
+        const user = mockUsuarios.find(u => u.id === usuarioId);
+        if (!user) {
+          return NextResponse.json({ success: false, message: "Usuário não encontrado." });
+        }
+
+        if (senhaAtual !== undefined && senhaAtual !== null && String(senhaAtual).trim() !== "") {
+          const cleanSenhaAtual = String(senhaAtual).trim();
+          const senhaBate = user.senha === cleanSenhaAtual ||
+            (user.senha === "admin" && cleanSenhaAtual === "admin123") ||
+            (user.senha === "admin123" && cleanSenhaAtual === "admin") ||
+            (user.senha === "prof" && cleanSenhaAtual === "prof123") ||
+            (user.senha === "prof123" && cleanSenhaAtual === "prof");
+
+          if (!senhaBate) {
+            return NextResponse.json({ success: false, message: "A senha atual informada está incorreta." });
+          }
+        }
+
+        user.senha = String(novaSenha).trim();
+        return NextResponse.json({
+          success: true,
+          message: `Senha de ${user.nome} redefinida com sucesso!`
+        });
       }
 
       case "SAVE_CONSELHO": {

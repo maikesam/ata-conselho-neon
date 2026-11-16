@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { fetchApi, formatarData } from "@/lib/api";
+import { useSettings } from "@/lib/settings";
 import { InitialDataResponse, Conselho } from "@/types";
 import { 
   BookOpen, 
@@ -13,12 +14,14 @@ import {
   Printer, 
   PlusCircle, 
   CheckCircle2, 
-  Clock 
+  Clock,
+  Settings
 } from "lucide-react";
 
 export default function AdminDashboardPage() {
   const [data, setData] = useState<InitialDataResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const config = useSettings();
 
   useEffect(() => {
     carregarDados();
@@ -50,17 +53,27 @@ export default function AdminDashboardPage() {
   return (
     <div className="space-y-6">
       {/* Banner de Boas-Vindas */}
-      <div className="bg-gradient-to-r from-sky-800 to-sky-950 rounded-2xl p-6 text-white shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+      <div 
+        className="rounded-2xl p-6 text-white shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4 transition-all duration-300"
+        style={{ background: `linear-gradient(135deg, ${config.corPrimariaEscura}, ${config.corPrimaria})` }}
+      >
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Painel da Coordenação Pedagógica</h1>
-          <p className="text-sky-200 text-sm mt-1">
+          <p className="text-white/80 text-sm mt-1">
             Gestão escolar, cadastros, liberações e consolidação da Ata do Conselho de Classe.
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="/admin/configuracoes"
+            className="inline-flex items-center gap-2 bg-white/15 hover:bg-white/25 text-white text-xs font-semibold px-4 py-2.5 rounded-lg border border-white/20 shadow-sm transition"
+          >
+            <Settings className="w-4 h-4" />
+            Configurações
+          </a>
           <a
             href="/admin/conselhos"
-            className="inline-flex items-center gap-2 bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold px-4 py-2.5 rounded-lg shadow-sm transition"
+            className="inline-flex items-center gap-2 bg-white/20 hover:bg-white/30 text-white text-xs font-semibold px-4 py-2.5 rounded-lg border border-white/30 shadow-sm transition"
           >
             <PlusCircle className="w-4 h-4" />
             Novo Conselho / Ata
@@ -173,7 +186,8 @@ export default function AdminDashboardPage() {
                     </a>
                     <a
                       href={`/admin/ata/${c.id}`}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 rounded-lg shadow-sm transition"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white rounded-lg shadow-sm hover:shadow transition"
+                      style={{ backgroundColor: config.corPrimaria }}
                     >
                       <Printer className="w-3.5 h-3.5" />
                       Visualizar & Imprimir Ata

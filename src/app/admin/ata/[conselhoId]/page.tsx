@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { fetchApi } from "@/lib/api";
 import { ConsolidatedAtaData } from "@/types";
+import { useSettings } from "@/lib/settings";
 import HeaderAtaOficial from "@/components/HeaderAtaOficial";
 import TabelaMatricialAta from "@/components/TabelaMatricialAta";
 import ResumoAutomaticoAta from "@/components/ResumoAutomaticoAta";
@@ -13,6 +14,7 @@ import { Printer, ArrowLeft, RefreshCw, AlertCircle, FileCheck } from "lucide-re
 export default function AtaConsolidadaPage() {
   const params = useParams();
   const router = useRouter();
+  const config = useSettings();
   const conselhoId = params?.conselhoId as string;
 
   const [ataData, setAtaData] = useState<ConsolidatedAtaData | null>(null);
@@ -107,7 +109,8 @@ export default function AtaConsolidadaPage() {
 
           <button
             onClick={handleImprimir}
-            className="inline-flex items-center gap-2 px-5 py-2 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 rounded-lg shadow-sm hover:shadow transition cursor-pointer"
+            className="inline-flex items-center gap-2 px-5 py-2 text-xs font-bold text-white rounded-lg shadow-sm hover:shadow transition cursor-pointer"
+            style={{ backgroundColor: config.corPrimaria }}
           >
             <Printer className="w-4 h-4" />
             Imprimir / Salvar em PDF

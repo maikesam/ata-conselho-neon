@@ -129,4 +129,7 @@ export interface ApiResponse<T = any> {
   isConfigured?: boolean;
   latencyMs?: number;
   code?: string;
+  exportUrl?: string;
+  spreadsheetUrl?: string;
+  spreadsheetId?: string;
 }

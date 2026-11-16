@@ -163,6 +163,9 @@ export async function POST(req: NextRequest) {
             message: `Conexão bem-sucedida com a Planilha Google! (${latencyMs}ms)`,
             latencyMs,
             data,
+            exportUrl: data.exportUrl,
+            spreadsheetUrl: data.spreadsheetUrl,
+            spreadsheetId: data.spreadsheetId,
           });
         } else {
           return NextResponse.json({

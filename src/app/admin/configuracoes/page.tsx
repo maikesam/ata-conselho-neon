@@ -86,6 +86,8 @@ export default function ConfiguracoesPage() {
   const [sincronizandoBanco, setSincronizandoBanco] = useState(false);
   const [copiouCodigoScript, setCopiouCodigoScript] = useState(false);
   const [copiandoCodigo, setCopiandoCodigo] = useState(false);
+  const [baixandoExcel, setBaixandoExcel] = useState(false);
+  const [exportUrlGoogle, setExportUrlGoogle] = useState("");
 
   // Estados de Zerar o Sistema
   const [textoConfirmacaoZerar, setTextoConfirmacaoZerar] = useState("");

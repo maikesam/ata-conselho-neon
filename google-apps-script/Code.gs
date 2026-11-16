@@ -41,7 +41,35 @@ function handleRequest(e) {
 
     switch (action) {
       case "PING":
-        responseData = { success: true, message: "Serviço Google Apps Script ativo!", timestamp: new Date().toISOString() };
+        let ssUrl = "";
+        let ssId = "";
+        try {
+          const ss = SpreadsheetApp.getActiveSpreadsheet();
+          ssUrl = ss.getUrl();
+          ssId = ss.getId();
+        } catch (e) {}
+        responseData = { 
+          success: true, 
+          message: "Serviço Google Apps Script ativo!", 
+          timestamp: new Date().toISOString(),
+          spreadsheetUrl: ssUrl,
+          spreadsheetId: ssId,
+          exportUrl: ssId ? ("https://docs.google.com/spreadsheets/d/" + ssId + "/export?format=xlsx") : ""
+        };
+        break;
+
+      case "GET_EXPORT_URL":
+        try {
+          const ss = SpreadsheetApp.getActiveSpreadsheet();
+          responseData = {
+            success: true,
+            spreadsheetUrl: ss.getUrl(),
+            spreadsheetId: ss.getId(),
+            exportUrl: "https://docs.google.com/spreadsheets/d/" + ss.getId() + "/export?format=xlsx"
+          };
+        } catch (e) {
+          responseData = { success: false, message: "Não foi possível obter URL de exportação: " + e.message };
+        }
         break;
 
       case "SETUP_SHEETS":

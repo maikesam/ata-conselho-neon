@@ -441,6 +441,9 @@ export default function ConfiguracoesPage() {
       if (res.success) {
         setStatusPlanilha("conectado");
         setLatenciaPlanilha(res.latencyMs || null);
+        if (res.exportUrl) {
+          setExportUrlGoogle(res.exportUrl as string);
+        }
         setAlerta({ tipo: "ok", texto: res.message || "Conexão bem-sucedida com a Planilha Google!" });
       } else {
         setStatusPlanilha("erro");
@@ -494,6 +497,50 @@ export default function ConfiguracoesPage() {
       }
     } catch {
       setAlerta({ tipo: "erro", texto: "Erro ao gerar arquivo de backup." });
+    }
+  };
+
+  // Baixar Planilha como Excel (.xlsx) via Export URL do Google
+  const handleBaixarExcel = async () => {
+    if (!scriptUrl) {
+      setAlerta({ tipo: "erro", texto: "Configure a URL do Apps Script antes de baixar a planilha." });
+      return;
+    }
+
+    setBaixandoExcel(true);
+    try {
+      let url = exportUrlGoogle;
+
+      // Se ainda não temos a exportUrl, buscar via GET_EXPORT_URL
+      if (!url) {
+        const res = await fetchApi<{ exportUrl: string }>("GET_EXPORT_URL", { scriptUrl });
+        if (res.success && (res.exportUrl || res.data?.exportUrl)) {
+          url = (res.exportUrl as string) || res.data?.exportUrl || "";
+          setExportUrlGoogle(url);
+        } else {
+          throw new Error(res.message || "Não foi possível obter a URL de exportação da planilha.");
+        }
+      }
+
+      if (!url) {
+        throw new Error("URL de exportação não disponível. Teste a conexão novamente.");
+      }
+
+      // Criar link invisível e disparar download
+      const a = document.createElement("a");
+      a.href = url;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.download = `planilha_escola_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+
+      setAlerta({ tipo: "ok", texto: "Download da planilha Excel iniciado!" });
+    } catch (err: any) {
+      setAlerta({ tipo: "erro", texto: err?.message || "Erro ao baixar a planilha como Excel." });
+    } finally {
+      setBaixandoExcel(false);
     }
   };
 
@@ -1586,7 +1633,17 @@ export default function ConfiguracoesPage() {
                   </button>
                 </div>
 
-                <div className="flex justify-end pt-2">
+                <div className="flex flex-wrap justify-end gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={handleBaixarExcel}
+                    disabled={baixandoExcel || statusPlanilha !== "conectado"}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition cursor-pointer border border-emerald-600 shadow-sm disabled:opacity-50"
+                  >
+                    {baixandoExcel ? <RefreshCw className="w-4 h-4 animate-spin" /> : <FileSpreadsheet className="w-4 h-4" />}
+                    Baixar Planilha como Excel (.xlsx)
+                  </button>
+
                   <button
                     type="button"
                     onClick={handleBaixarBackup}

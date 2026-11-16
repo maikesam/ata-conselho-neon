@@ -559,6 +559,85 @@ export async function POST(req: NextRequest) {
         });
       }
 
+      case "SYNC_DATABASE_TO_SHEETS": {
+        // Fallback local: monta o payload e tenta enviar ao Google Apps Script
+        const syncTargetUrl = String(body.scriptUrl || activeUrl).trim();
+        const syncPayload = {
+          disciplinas: mockDisciplinas,
+          turmas: mockTurmas,
+          alunos: mockAlunos,
+          usuarios: mockUsuarios,
+          conselhos: mockConselhos,
+          permissoes: mockPermissoes,
+          registros: mockRegistros,
+        };
+
+        if (syncTargetUrl && syncTargetUrl.startsWith("http") && !syncTargetUrl.includes("SEU_SCRIPT_ID_AQUI")) {
+          try {
+            const syncRes = await fetch(syncTargetUrl, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "SYNC_DATABASE", data: syncPayload }),
+              redirect: "follow",
+              cache: "no-store",
+            });
+            const syncData = await syncRes.json();
+            if (syncData && syncData.success) {
+              return NextResponse.json({
+                success: true,
+                message: "Banco de dados completo salvo e sincronizado com sucesso na sua Planilha Google!",
+                data: syncPayload,
+              });
+            } else {
+              return NextResponse.json({
+                success: false,
+                message: syncData?.message || "A planilha Google retornou erro ao sincronizar os dados.",
+                data: syncPayload,
+              });
+            }
+          } catch (syncErr: any) {
+            return NextResponse.json({
+              success: false,
+              message: `Não foi possível enviar para a planilha Google: ${syncErr?.message || "Falha de rede"}. Os dados locais foram preservados.`,
+              data: syncPayload,
+            });
+          }
+        }
+
+        return NextResponse.json({
+          success: true,
+          message: "Dados preparados com sucesso! Para sincronizar com o Google Drive, informe a URL do Web App.",
+          data: syncPayload,
+        });
+      }
+
+      case "GET_EXPORT_URL": {
+        // Fallback local: tenta obter a URL de exportação do Google Apps Script
+        const exportTargetUrl = String(body.scriptUrl || activeUrl).trim();
+        if (exportTargetUrl && exportTargetUrl.startsWith("http") && !exportTargetUrl.includes("SEU_SCRIPT_ID_AQUI")) {
+          try {
+            const exportRes = await fetch(exportTargetUrl, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "GET_EXPORT_URL" }),
+              redirect: "follow",
+              cache: "no-store",
+            });
+            const exportData = await exportRes.json();
+            return NextResponse.json({
+              success: exportData.success || false,
+              exportUrl: exportData.exportUrl || "",
+              spreadsheetUrl: exportData.spreadsheetUrl || "",
+              spreadsheetId: exportData.spreadsheetId || "",
+              message: exportData.message || "",
+            });
+          } catch {
+            return NextResponse.json({ success: false, message: "Falha ao obter URL de exportação do Google." });
+          }
+        }
+        return NextResponse.json({ success: false, message: "Nenhuma URL de planilha Google configurada." });
+      }
+
       default:
         return NextResponse.json({ success: false, message: "Ação desconhecida: " + action });
     }

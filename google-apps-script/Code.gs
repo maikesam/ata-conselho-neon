@@ -120,6 +120,14 @@ function handleRequest(e) {
         responseData = syncFullDatabase(body.data);
         break;
 
+      case "GET_SHEETS_MODELS":
+        responseData = getSheetsModels();
+        break;
+
+      case "LOAD_DATABASE":
+        responseData = loadDatabaseFromSheets(body.modeloId);
+        break;
+
       case "SAVE_CONSELHO":
         responseData = saveItem("Conselhos", body.data);
         break;
@@ -702,15 +710,47 @@ function resetSystemDatabase() {
 }
 
 /**
+ * Garante apenas a criação das abas e cabeçalhos padrão sem injetar dados fictícios
+ */
+function ensureSheetSchemas(ss) {
+  if (!ss) ss = SpreadsheetApp.getActiveSpreadsheet();
+  const schemas = {
+    "Usuarios": ["id", "nome", "email", "senha", "perfil", "ativo"],
+    "Disciplinas": ["id", "nome", "sigla", "ordem"],
+    "Turmas": ["id", "nome", "ano_letivo", "etapa"],
+    "Alunos": ["id", "turma_id", "numero_chamada", "nome_completo"],
+    "Conselhos": ["id", "titulo", "ano", "trimestre", "turma_id", "data_reuniao", "status"],
+    "Permissoes": ["id", "usuario_id", "conselho_id", "disciplina_id", "liberado"],
+    "RegistrosAta": ["id", "conselho_id", "aluno_id", "disciplina_id", "usuario_id", "dificuldade_aprendizagem", "problema_atitude", "irregularidade_frequencia", "media_abaixo_7", "atualizado_em"]
+  };
+
+  for (const sheetName in schemas) {
+    let sheet = ss.getSheetByName(sheetName);
+    if (!sheet) {
+      sheet = ss.insertSheet(sheetName);
+    }
+    if (sheet.getLastRow() === 0) {
+      sheet.appendRow(schemas[sheetName]);
+      sheet.getRange(1, 1, 1, schemas[sheetName].length)
+        .setFontWeight("bold")
+        .setBackground("#0369a1")
+        .setFontColor("#ffffff");
+      sheet.setFrozenRows(1);
+    }
+  }
+}
+
+/**
  * Salva e sincroniza o banco de dados completo na planilha Google
+ * Grava ESTRITAMENTE os dados enviados sem resetar ou adicionar dados fictícios
  */
 function syncFullDatabase(data) {
   if (!data) return { success: false, message: "Dados do banco não fornecidos" };
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  setupInitialSheets();
+  ensureSheetSchemas(ss);
 
   // Sincroniza Disciplinas
-  if (data.disciplinas && Array.isArray(data.disciplinas) && data.disciplinas.length > 0) {
+  if (data.disciplinas && Array.isArray(data.disciplinas)) {
     const sheet = ss.getSheetByName("Disciplinas");
     if (sheet) {
       if (sheet.getLastRow() > 1) {
@@ -748,14 +788,26 @@ function syncFullDatabase(data) {
     }
   }
 
-  // Sincroniza Usuarios
+  // Sincroniza Usuarios (garante que admin nunca seja removido)
   if (data.usuarios && Array.isArray(data.usuarios)) {
     const sheet = ss.getSheetByName("Usuarios");
     if (sheet) {
       if (sheet.getLastRow() > 1) {
         sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).clearContent();
       }
-      data.usuarios.forEach(u => {
+      const hasAdmin = data.usuarios.some(u => u.perfil === "ADMIN");
+      const listToSave = [...data.usuarios];
+      if (!hasAdmin) {
+        listToSave.unshift({
+          id: "usr_admin",
+          nome: "Coordenação Pedagógica",
+          email: "admin@escola.com",
+          senha: "admin",
+          perfil: "ADMIN",
+          ativo: true
+        });
+      }
+      listToSave.forEach(u => {
         sheet.appendRow([u.id, u.nome, u.email, u.senha || "prof123", u.perfil, u.ativo !== false ? "TRUE" : "FALSE"]);
       });
     }
@@ -811,8 +863,145 @@ function syncFullDatabase(data) {
     }
   }
 
+  // Registra no histórico de versões da planilha
+  try {
+    let versaoSheet = ss.getSheetByName("_HistoricoSincronizacoes");
+    if (!versaoSheet) {
+      versaoSheet = ss.insertSheet("_HistoricoSincronizacoes");
+      versaoSheet.appendRow(["data_hora", "total_disciplinas", "total_turmas", "total_alunos", "total_usuarios", "descricao"]);
+      versaoSheet.getRange(1, 1, 1, 6).setFontWeight("bold");
+    }
+    versaoSheet.appendRow([
+      new Date().toLocaleString("pt-BR"),
+      (data.disciplinas || []).length,
+      (data.turmas || []).length,
+      (data.alunos || []).length,
+      (data.usuarios || []).length,
+      "Sincronização manual via tela de Configurações"
+    ]);
+  } catch (e) {}
+
   return {
     success: true,
-    message: "Banco de dados sincronizado e salvo com sucesso na sua Planilha Google!"
+    message: "Banco de dados sincronizado e salvo com sucesso na sua Planilha Google!",
+    contagens: {
+      disciplinas: (data.disciplinas || []).length,
+      turmas: (data.turmas || []).length,
+      alunos: (data.alunos || []).length,
+      usuarios: (data.usuarios || []).length,
+    }
+  };
+}
+
+/**
+ * Lista modelos e versões de dados disponíveis na planilha Google
+ */
+function getSheetsModels() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  ensureSheetSchemas(ss);
+
+  const countSheetRows = (sheetName) => {
+    const s = ss.getSheetByName(sheetName);
+    return s && s.getLastRow() > 1 ? s.getLastRow() - 1 : 0;
+  };
+
+  const countDisciplinas = countSheetRows("Disciplinas");
+  const countTurmas = countSheetRows("Turmas");
+  const countAlunos = countSheetRows("Alunos");
+  const countUsuarios = countSheetRows("Usuarios");
+  const countConselhos = countSheetRows("Conselhos");
+  const countRegistros = countSheetRows("RegistrosAta");
+
+  const models = [
+    {
+      id: "oficial",
+      nome: "Modelo Principal Oficial (Abas Atuais da Planilha)",
+      descricao: `Contém ${countDisciplinas} disciplinas, ${countTurmas} turma(s), ${countAlunos} aluno(s), ${countUsuarios} usuário(s) e ${countConselhos} conselho(s).`,
+      contagens: {
+        disciplinas: countDisciplinas,
+        turmas: countTurmas,
+        alunos: countAlunos,
+        usuarios: countUsuarios,
+        conselhos: countConselhos,
+        registros: countRegistros,
+      },
+      isPadrao: true
+    }
+  ];
+
+  // Verifica se há outras abas personalizadas de backup ou modelos
+  const allSheets = ss.getSheets();
+  const oficialNames = ["Usuarios", "Disciplinas", "Turmas", "Alunos", "Conselhos", "Permissoes", "RegistrosAta", "_HistoricoSincronizacoes"];
+  const extraSheets = allSheets.filter(s => !oficialNames.includes(s.getName()));
+
+  extraSheets.forEach(s => {
+    const name = s.getName();
+    models.push({
+      id: "extra_" + name,
+      nome: "Modelo Adicional / Aba: " + name,
+      descricao: `Aba adicional detectada na planilha com ${s.getLastRow()} linha(s).`,
+      contagens: {
+        disciplinas: countDisciplinas,
+        turmas: countTurmas,
+        alunos: countAlunos,
+        usuarios: countUsuarios,
+      },
+      isPadrao: false
+    });
+  });
+
+  return {
+    success: true,
+    models: models,
+    totalModelos: models.length
+  };
+}
+
+/**
+ * Carrega todos os dados da planilha Google para importação no sistema local
+ */
+function loadDatabaseFromSheets(modeloId) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  ensureSheetSchemas(ss);
+
+  const disciplinas = getRowsAsObjects("Disciplinas").sort((a, b) => Number(a.ordem || 0) - Number(b.ordem || 0));
+  const turmas = getRowsAsObjects("Turmas");
+  const alunos = getRowsAsObjects("Alunos").sort((a, b) => Number(a.numero_chamada || 0) - Number(b.numero_chamada || 0));
+  const usuarios = getRowsAsObjects("Usuarios").map(u => ({
+    id: u.id,
+    nome: u.nome,
+    email: u.email,
+    senha: u.senha,
+    perfil: u.perfil,
+    ativo: u.ativo !== false && String(u.ativo).toUpperCase() !== "FALSE"
+  }));
+  const conselhos = getRowsAsObjects("Conselhos");
+  const permissoes = getRowsAsObjects("Permissoes").map(p => ({
+    ...p,
+    liberado: p.liberado === true || String(p.liberado).toUpperCase() === "TRUE"
+  }));
+  const registros = getRowsAsObjects("RegistrosAta");
+
+  return {
+    success: true,
+    message: "Dados carregados com sucesso da Planilha Google!",
+    data: {
+      disciplinas,
+      turmas,
+      alunos,
+      usuarios,
+      conselhos,
+      permissoes,
+      registros
+    },
+    contagens: {
+      disciplinas: disciplinas.length,
+      turmas: turmas.length,
+      alunos: alunos.length,
+      professores: usuarios.filter(u => u.perfil === "PROFESSOR").length,
+      usuarios: usuarios.length,
+      conselhos: conselhos.length,
+      registros: registros.length
+    }
   };
 }

@@ -132,4 +132,6 @@ export interface ApiResponse<T = any> {
   exportUrl?: string;
   spreadsheetUrl?: string;
   spreadsheetId?: string;
+  models?: any[];
+  contagens?: any;
 }

@@ -10,7 +10,59 @@ let dynamicScriptUrl = process.env.GOOGLE_SCRIPT_URL || "";
 // Disciplinas padrão definidas pelo coordenador (restauradas ao zerar o sistema)
 let defaultDisciplinas: { nome: string; sigla: string; ordem: number }[] = [];
 
-// Base de dados em memória para testes quando GOOGLE_SCRIPT_URL não estiver configurado
+// Arquivo de persistência local para garantir que os dados NUNCA sejam perdidos
+const DB_FILE = path.join(process.cwd(), ".data", "local_db.json");
+
+interface LocalDatabase {
+  disciplinas: Disciplina[];
+  turmas: Turma[];
+  alunos: Aluno[];
+  usuarios: (Usuario & { senha?: string })[];
+  conselhos: Conselho[];
+  permissoes: Permissao[];
+  registros: RegistroAta[];
+  defaultDisciplinas?: { nome: string; sigla: string; ordem: number }[];
+}
+
+function getLocalDb(): LocalDatabase {
+  try {
+    if (fs.existsSync(DB_FILE)) {
+      const raw = fs.readFileSync(DB_FILE, "utf8");
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.disciplinas)) {
+        return parsed;
+      }
+    }
+  } catch (err) {
+    console.error("Erro ao ler DB_FILE:", err);
+  }
+  const initialDb: LocalDatabase = {
+    disciplinas: mockDisciplinas,
+    turmas: mockTurmas,
+    alunos: mockAlunos,
+    usuarios: mockUsuarios,
+    conselhos: mockConselhos,
+    permissoes: mockPermissoes,
+    registros: mockRegistros,
+    defaultDisciplinas: defaultDisciplinas,
+  };
+  saveLocalDb(initialDb);
+  return initialDb;
+}
+
+function saveLocalDb(data: LocalDatabase): void {
+  try {
+    const dir = path.dirname(DB_FILE);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    fs.writeFileSync(DB_FILE, JSON.stringify(data, null, 2), "utf8");
+  } catch (err) {
+    console.error("Erro ao salvar DB_FILE:", err);
+  }
+}
+
+// Base de dados inicial padrão caso o arquivo local ainda não exista
 let mockDisciplinas: Disciplina[] = [
   { id: "disc_1", nome: "Artes", sigla: "ART", ordem: 1 },
   { id: "disc_2", nome: "Biologia", sigla: "BIO", ordem: 2 },
@@ -210,53 +262,253 @@ export async function POST(req: NextRequest) {
     }
 
     // Salvar e Sincronizar o Banco de Dados Completo na Planilha Google
+    // Grava ESTRITAMENTE os dados reais sem sobrescrever com dados falsos/mock
     if (action === "SYNC_DATABASE_TO_SHEETS") {
       const targetUrl = String(body.scriptUrl || activeUrl).trim();
-      const payload = {
-        disciplinas: mockDisciplinas,
-        turmas: mockTurmas,
-        alunos: mockAlunos,
-        usuarios: mockUsuarios,
-        conselhos: mockConselhos,
-        permissoes: mockPermissoes,
-        registros: mockRegistros,
-      };
+      const currentLocal = getLocalDb();
+
+      // Prioridade 1: Dados passados explicitamente pelo frontend
+      // Prioridade 2: Dados reais persistidos no banco local
+      let payloadToSync = body.data;
+      if (!payloadToSync || typeof payloadToSync !== "object" || !Array.isArray(payloadToSync.disciplinas)) {
+        payloadToSync = {
+          disciplinas: currentLocal.disciplinas || [],
+          turmas: currentLocal.turmas || [],
+          alunos: currentLocal.alunos || [],
+          usuarios: currentLocal.usuarios || [],
+          conselhos: currentLocal.conselhos || [],
+          permissoes: currentLocal.permissoes || [],
+          registros: currentLocal.registros || [],
+        };
+      }
+
+      // TRAVA DE SEGURANÇA: Impede que o sistema envie uma lista vazia e apague a planilha por engano
+      if (
+        (!payloadToSync.disciplinas || payloadToSync.disciplinas.length === 0) &&
+        (currentLocal.disciplinas && currentLocal.disciplinas.length > 0)
+      ) {
+        return NextResponse.json({
+          success: false,
+          message: "Operação cancelada por segurança: o conjunto de disciplinas a ser enviado estava vazio. Seus dados locais foram protegidos.",
+          data: currentLocal,
+        });
+      }
+
+      // Garante que o usuário coordenador nunca seja apagado
+      if (!payloadToSync.usuarios.some((u: any) => u.perfil === "ADMIN")) {
+        payloadToSync.usuarios.unshift({
+          id: "usr_admin",
+          nome: "Coordenação Pedagógica",
+          email: "admin@escola.com",
+          senha: "admin",
+          perfil: "ADMIN",
+          ativo: true,
+        });
+      }
 
       if (targetUrl && targetUrl.startsWith("http") && !targetUrl.includes("SEU_SCRIPT_ID_AQUI")) {
         try {
           const res = await fetch(targetUrl, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ action: "SYNC_DATABASE", data: payload }),
+            body: JSON.stringify({ action: "SYNC_DATABASE", data: payloadToSync }),
             redirect: "follow",
             cache: "no-store",
           });
           const resData = await res.json();
           if (resData && resData.success) {
+            // Atualiza persistência local para manter sincronizado com o que foi enviado
+            saveLocalDb({
+              ...currentLocal,
+              ...payloadToSync,
+            });
             return NextResponse.json({
               success: true,
               message: "Banco de dados completo salvo e sincronizado com sucesso na sua Planilha Google!",
-              data: payload,
+              data: payloadToSync,
+              contagens: {
+                disciplinas: payloadToSync.disciplinas.length,
+                turmas: payloadToSync.turmas.length,
+                alunos: payloadToSync.alunos.length,
+                professores: payloadToSync.usuarios.filter((u: any) => u.perfil === "PROFESSOR").length,
+              }
             });
           } else {
             return NextResponse.json({
               success: false,
               message: resData?.message || "A planilha Google retornou erro ao sincronizar os dados.",
-              data: payload,
+              data: currentLocal,
             });
           }
         } catch (err: any) {
           return NextResponse.json({
             success: false,
-            message: `Não foi possível enviar para a planilha Google: ${err?.message || "Falha de rede"}. Os dados locais foram preservados.`,
-            data: payload,
+            message: `Não foi possível enviar para a planilha Google: ${err?.message || "Falha de rede"}. Os dados locais foram preservados intactos.`,
+            data: currentLocal,
           });
         }
       } else {
+        // Modo local apenas: persiste localmente
+        saveLocalDb({
+          ...currentLocal,
+          ...payloadToSync,
+        });
         return NextResponse.json({
           success: true,
-          message: "Dados preparados com sucesso! Para sincronizar com o Google Drive, informe a URL do Web App acima.",
-          data: payload,
+          message: "Dados salvos com sucesso no banco de dados local!",
+          data: payloadToSync,
+          contagens: {
+            disciplinas: payloadToSync.disciplinas.length,
+            turmas: payloadToSync.turmas.length,
+            alunos: payloadToSync.alunos.length,
+            professores: payloadToSync.usuarios.filter((u: any) => u.perfil === "PROFESSOR").length,
+          }
+        });
+      }
+    }
+
+    // Listar modelos/versões disponíveis na Planilha Google
+    if (action === "GET_SHEETS_MODELS") {
+      const targetUrl = String(body.scriptUrl || activeUrl).trim();
+      const currentLocal = getLocalDb();
+
+      if (targetUrl && targetUrl.startsWith("http") && !targetUrl.includes("SEU_SCRIPT_ID_AQUI")) {
+        try {
+          const res = await fetch(targetUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "GET_SHEETS_MODELS" }),
+            redirect: "follow",
+            cache: "no-store",
+          });
+          const resData = await res.json();
+          if (resData && resData.success && Array.isArray(resData.models)) {
+            return NextResponse.json(resData);
+          }
+        } catch (err) {
+          console.warn("Falha ao buscar modelos remotos do Google Sheets:", err);
+        }
+      }
+
+      // Modelo único oficial caso offline ou fallback
+      return NextResponse.json({
+        success: true,
+        models: [
+          {
+            id: "oficial",
+            nome: "Modelo Principal Oficial (Abas Atuais da Planilha)",
+            descricao: `Abas padrão: ${currentLocal.disciplinas.length} disciplinas, ${currentLocal.turmas.length} turma(s), ${currentLocal.alunos.length} aluno(s), ${currentLocal.usuarios.filter(u => u.perfil === "PROFESSOR").length} professor(es).`,
+            contagens: {
+              disciplinas: currentLocal.disciplinas.length,
+              turmas: currentLocal.turmas.length,
+              alunos: currentLocal.alunos.length,
+              professores: currentLocal.usuarios.filter(u => u.perfil === "PROFESSOR").length,
+              usuarios: currentLocal.usuarios.length,
+            },
+            isPadrao: true,
+          }
+        ],
+        totalModelos: 1
+      });
+    }
+
+    // Carregar/Importar dados da Planilha Google para o sistema local
+    if (action === "LOAD_DATABASE_FROM_SHEETS") {
+      const targetUrl = String(body.scriptUrl || activeUrl).trim();
+      const currentLocal = getLocalDb();
+
+      if (!targetUrl || !targetUrl.startsWith("http") || targetUrl.includes("SEU_SCRIPT_ID_AQUI")) {
+        return NextResponse.json({
+          success: false,
+          message: "Configure e salve a URL do Web App da Planilha Google antes de carregar os dados.",
+        });
+      }
+
+      try {
+        const res = await fetch(targetUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "LOAD_DATABASE", modeloId: body.modeloId || "oficial" }),
+          redirect: "follow",
+          cache: "no-store",
+        });
+        const resData = await res.json();
+
+        // Validação rigorosa dos dados recebidos
+        if (!resData || !resData.success || !resData.data) {
+          return NextResponse.json({
+            success: false,
+            message: resData?.message || "A Planilha Google não retornou dados estruturados válidos. Seus dados locais foram preservados.",
+          });
+        }
+
+        const incoming = resData.data;
+
+        // TRAVA DE SEGURANÇA: se o retorno for completamente vazio, não sobrescreve os dados locais
+        if (
+          (!incoming.disciplinas || incoming.disciplinas.length === 0) &&
+          (!incoming.turmas || incoming.turmas.length === 0) &&
+          (!incoming.usuarios || incoming.usuarios.length === 0)
+        ) {
+          return NextResponse.json({
+            success: false,
+            message: "A Planilha Google retornou um banco de dados totalmente vazio. Os dados locais não foram substituídos por segurança.",
+          });
+        }
+
+        // Garante que o administrador esteja presente
+        const usuarios = Array.isArray(incoming.usuarios) ? incoming.usuarios : [];
+        if (!usuarios.some((u: any) => u.perfil === "ADMIN")) {
+          usuarios.unshift({
+            id: "usr_admin",
+            nome: "Coordenação Pedagógica",
+            email: "admin@escola.com",
+            senha: "admin",
+            perfil: "ADMIN",
+            ativo: true,
+          });
+        }
+
+        const novoDb: LocalDatabase = {
+          disciplinas: Array.isArray(incoming.disciplinas) && incoming.disciplinas.length > 0 ? incoming.disciplinas : currentLocal.disciplinas,
+          turmas: Array.isArray(incoming.turmas) ? incoming.turmas : [],
+          alunos: Array.isArray(incoming.alunos) ? incoming.alunos : [],
+          usuarios: usuarios.length > 0 ? usuarios : currentLocal.usuarios,
+          conselhos: Array.isArray(incoming.conselhos) ? incoming.conselhos : [],
+          permissoes: Array.isArray(incoming.permissoes) ? incoming.permissoes : [],
+          registros: Array.isArray(incoming.registros) ? incoming.registros : [],
+          defaultDisciplinas: currentLocal.defaultDisciplinas,
+        };
+
+        // Salva com segurança na persistência local
+        saveLocalDb(novoDb);
+
+        // Atualiza memória
+        mockDisciplinas = novoDb.disciplinas;
+        mockTurmas = novoDb.turmas;
+        mockAlunos = novoDb.alunos;
+        mockUsuarios = novoDb.usuarios;
+        mockConselhos = novoDb.conselhos;
+        mockPermissoes = novoDb.permissoes;
+        mockRegistros = novoDb.registros;
+
+        return NextResponse.json({
+          success: true,
+          message: "Dados importados da Planilha Google com sucesso para o sistema!",
+          data: novoDb,
+          contagens: {
+            disciplinas: novoDb.disciplinas.length,
+            turmas: novoDb.turmas.length,
+            alunos: novoDb.alunos.length,
+            professores: novoDb.usuarios.filter(u => u.perfil === "PROFESSOR").length,
+            usuarios: novoDb.usuarios.length,
+            conselhos: novoDb.conselhos.length,
+          }
+        });
+      } catch (err: any) {
+        return NextResponse.json({
+          success: false,
+          message: `Falha ao importar dados da Planilha Google: ${err?.message || "Erro de rede"}. Seus dados locais foram preservados intactos.`,
         });
       }
     }
@@ -265,34 +517,27 @@ export async function POST(req: NextRequest) {
     // Apaga todas as turmas, alunos, conselhos, permissões e atas
     // MANTÉM disciplinas, professores e NUNCA apaga o usuário coordenador
     if (action === "RESET_SYSTEM") {
-      const turmasRemovidas = mockTurmas.length;
-      const alunosRemovidos = mockAlunos.length;
-      const conselhosRemovidos = mockConselhos.length;
-      const registrosRemovidos = mockRegistros.length;
+      const currentLocal = getLocalDb();
+      const turmasRemovidas = currentLocal.turmas.length;
+      const alunosRemovidos = currentLocal.alunos.length;
+      const conselhosRemovidos = currentLocal.conselhos.length;
+      const registrosRemovidos = currentLocal.registros.length;
 
       // 1. Zera dados operacionais
-      mockTurmas = [];
-      mockAlunos = [];
-      mockConselhos = [];
-      mockPermissoes = [];
-      mockRegistros = [];
-
-      // 2. Se há disciplinas padrão definidas pelo coordenador, restaurá-las
+      let novasDisciplinas = [...currentLocal.disciplinas];
       if (defaultDisciplinas.length > 0) {
-        mockDisciplinas = defaultDisciplinas.map((d, i) => ({
+        novasDisciplinas = defaultDisciplinas.map((d, i) => ({
           id: "disc_default_" + (i + 1) + "_" + Date.now(),
           nome: d.nome,
           sigla: d.sigla,
           ordem: d.ordem || (i + 1),
         }));
       }
-      // Se não há padrão definido, disciplinas são mantidas intactas
 
-      // 3. Professores e Coordenador são PRESERVADOS (O Coordenador nunca pode ser apagado!)
-      mockUsuarios = mockUsuarios.filter(u => u.perfil === "ADMIN" || u.perfil === "PROFESSOR");
-      const hasAdmin = mockUsuarios.some(u => u.perfil === "ADMIN");
-      if (!hasAdmin) {
-        mockUsuarios.unshift({
+      // 2. Professores e Coordenador são PRESERVADOS
+      let novosUsuarios = currentLocal.usuarios.filter(u => u.perfil === "ADMIN" || u.perfil === "PROFESSOR");
+      if (!novosUsuarios.some(u => u.perfil === "ADMIN")) {
+        novosUsuarios.unshift({
           id: "usr_admin",
           nome: "Coordenação Pedagógica",
           email: "admin@escola.com",
@@ -302,7 +547,27 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      // 4. Se houver Google Script conectado, envia ação de zerar também para a Planilha Google
+      const zeraDb: LocalDatabase = {
+        disciplinas: novasDisciplinas,
+        turmas: [],
+        alunos: [],
+        usuarios: novosUsuarios,
+        conselhos: [],
+        permissoes: [],
+        registros: [],
+        defaultDisciplinas: defaultDisciplinas,
+      };
+
+      saveLocalDb(zeraDb);
+      mockDisciplinas = zeraDb.disciplinas;
+      mockTurmas = zeraDb.turmas;
+      mockAlunos = zeraDb.alunos;
+      mockUsuarios = zeraDb.usuarios;
+      mockConselhos = zeraDb.conselhos;
+      mockPermissoes = zeraDb.permissoes;
+      mockRegistros = zeraDb.registros;
+
+      // 3. Se houver Google Script conectado, envia ação de zerar também para a Planilha Google
       let sheetsMsg = "";
       if (activeUrl && activeUrl.startsWith("http") && !activeUrl.includes("SEU_SCRIPT_ID_AQUI")) {
         try {
@@ -323,8 +588,8 @@ export async function POST(req: NextRequest) {
       }
 
       const discMsg = defaultDisciplinas.length > 0
-        ? ` As ${mockDisciplinas.length} disciplinas padrão foram restauradas.`
-        : ` Todas as ${mockDisciplinas.length} disciplinas cadastradas foram preservadas.`;
+        ? ` As ${novasDisciplinas.length} disciplinas padrão foram restauradas.`
+        : ` Todas as ${novasDisciplinas.length} disciplinas cadastradas foram preservadas.`;
 
       return NextResponse.json({
         success: true,
@@ -380,55 +645,63 @@ export async function POST(req: NextRequest) {
       }
 
       case "GET_INITIAL_DATA": {
-        const safeUsers = mockUsuarios.map(({ senha: _, ...u }) => u);
+        const currentDb = getLocalDb();
+        const safeUsers = (currentDb.usuarios || []).map(({ senha: _, ...u }) => u);
         return NextResponse.json({
           success: true,
           data: {
-            disciplinas: mockDisciplinas,
-            turmas: mockTurmas,
-            alunos: mockAlunos,
-            conselhos: mockConselhos,
+            disciplinas: currentDb.disciplinas || [],
+            turmas: currentDb.turmas || [],
+            alunos: currentDb.alunos || [],
+            conselhos: currentDb.conselhos || [],
             usuarios: safeUsers,
-            permissoes: mockPermissoes,
+            permissoes: currentDb.permissoes || [],
           }
         });
       }
 
       case "SAVE_DISCIPLINA": {
+        const currentDb = getLocalDb();
         const d = body.data as Disciplina;
         if (!d.id) {
           d.id = "disc_" + Date.now();
-          mockDisciplinas.push(d);
+          currentDb.disciplinas.push(d);
         } else {
-          const idx = mockDisciplinas.findIndex(item => item.id === d.id);
-          if (idx > -1) mockDisciplinas[idx] = d;
-          else mockDisciplinas.push(d);
+          const idx = currentDb.disciplinas.findIndex(item => item.id === d.id);
+          if (idx > -1) currentDb.disciplinas[idx] = d;
+          else currentDb.disciplinas.push(d);
         }
+        saveLocalDb(currentDb);
+        mockDisciplinas = currentDb.disciplinas;
         return NextResponse.json({ success: true, id: d.id });
       }
 
       case "DELETE_DISCIPLINA": {
-        mockDisciplinas = mockDisciplinas.filter(d => d.id !== body.id);
+        const currentDb = getLocalDb();
+        currentDb.disciplinas = currentDb.disciplinas.filter(d => d.id !== body.id);
+        saveLocalDb(currentDb);
+        mockDisciplinas = currentDb.disciplinas;
         return NextResponse.json({ success: true });
       }
 
       case "SAVE_TURMA": {
+        const currentDb = getLocalDb();
         const turma = body.turma as Turma;
         const alunos = (body.alunos || []) as Aluno[];
         if (!turma.id) {
           turma.id = "turma_" + Date.now();
-          mockTurmas.push(turma);
+          currentDb.turmas.push(turma);
         } else {
-          const idx = mockTurmas.findIndex(t => t.id === turma.id);
-          if (idx > -1) mockTurmas[idx] = turma;
-          else mockTurmas.push(turma);
+          const idx = currentDb.turmas.findIndex(t => t.id === turma.id);
+          if (idx > -1) currentDb.turmas[idx] = turma;
+          else currentDb.turmas.push(turma);
         }
 
         // Atualiza ou insere alunos
         if (alunos.length > 0) {
-          mockAlunos = mockAlunos.filter(a => a.turma_id !== turma.id);
+          currentDb.alunos = currentDb.alunos.filter(a => a.turma_id !== turma.id);
           alunos.forEach((a, idx) => {
-            mockAlunos.push({
+            currentDb.alunos.push({
               id: a.id || ("aln_" + turma.id + "_" + (idx + 1)),
               turma_id: turma.id,
               numero_chamada: a.numero_chamada || (idx + 1),
@@ -436,36 +709,50 @@ export async function POST(req: NextRequest) {
             });
           });
         }
+        saveLocalDb(currentDb);
+        mockTurmas = currentDb.turmas;
+        mockAlunos = currentDb.alunos;
         return NextResponse.json({ success: true, turmaId: turma.id });
       }
 
       case "DELETE_TURMA": {
-        mockTurmas = mockTurmas.filter(t => t.id !== body.id);
-        mockAlunos = mockAlunos.filter(a => a.turma_id !== body.id);
+        const currentDb = getLocalDb();
+        currentDb.turmas = currentDb.turmas.filter(t => t.id !== body.id);
+        currentDb.alunos = currentDb.alunos.filter(a => a.turma_id !== body.id);
+        saveLocalDb(currentDb);
+        mockTurmas = currentDb.turmas;
+        mockAlunos = currentDb.alunos;
         return NextResponse.json({ success: true });
       }
 
       case "SAVE_PROFESSOR": {
+        const currentDb = getLocalDb();
         const prof = body.data;
         prof.perfil = "PROFESSOR";
         if (prof.ativo === undefined) prof.ativo = true;
         if (!prof.id) {
           prof.id = "usr_prof_" + Date.now();
-          mockUsuarios.push(prof);
+          currentDb.usuarios.push(prof);
         } else {
-          const idx = mockUsuarios.findIndex(u => u.id === prof.id);
-          if (idx > -1) mockUsuarios[idx] = { ...mockUsuarios[idx], ...prof };
-          else mockUsuarios.push(prof);
+          const idx = currentDb.usuarios.findIndex(u => u.id === prof.id);
+          if (idx > -1) currentDb.usuarios[idx] = { ...currentDb.usuarios[idx], ...prof };
+          else currentDb.usuarios.push(prof);
         }
+        saveLocalDb(currentDb);
+        mockUsuarios = currentDb.usuarios;
         return NextResponse.json({ success: true, id: prof.id });
       }
 
       case "DELETE_PROFESSOR": {
-        mockUsuarios = mockUsuarios.filter(u => u.id !== body.id);
+        const currentDb = getLocalDb();
+        currentDb.usuarios = currentDb.usuarios.filter(u => u.id !== body.id);
+        saveLocalDb(currentDb);
+        mockUsuarios = currentDb.usuarios;
         return NextResponse.json({ success: true });
       }
 
       case "RESET_PASSWORD": {
+        const currentDb = getLocalDb();
         const { usuarioId, novaSenha, senhaAtual } = body;
         if (!usuarioId) {
           return NextResponse.json({ success: false, message: "ID do usuário não fornecido." });
@@ -474,7 +761,7 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ success: false, message: "A nova senha deve possuir pelo menos 4 caracteres." });
         }
 
-        const user = mockUsuarios.find(u => u.id === usuarioId);
+        const user = currentDb.usuarios.find(u => u.id === usuarioId);
         if (!user) {
           return NextResponse.json({ success: false, message: "Usuário não encontrado." });
         }
@@ -493,6 +780,8 @@ export async function POST(req: NextRequest) {
         }
 
         user.senha = String(novaSenha).trim();
+        saveLocalDb(currentDb);
+        mockUsuarios = currentDb.usuarios;
         return NextResponse.json({
           success: true,
           message: `Senha de ${user.nome} redefinida com sucesso!`
@@ -500,39 +789,49 @@ export async function POST(req: NextRequest) {
       }
 
       case "SAVE_CONSELHO": {
+        const currentDb = getLocalDb();
         const cons = body.data as Conselho;
         if (!cons.id) {
           cons.id = "csl_" + Date.now();
-          mockConselhos.push(cons);
+          currentDb.conselhos.push(cons);
         } else {
-          const idx = mockConselhos.findIndex(c => c.id === cons.id);
-          if (idx > -1) mockConselhos[idx] = cons;
-          else mockConselhos.push(cons);
+          const idx = currentDb.conselhos.findIndex(c => c.id === cons.id);
+          if (idx > -1) currentDb.conselhos[idx] = cons;
+          else currentDb.conselhos.push(cons);
         }
+        saveLocalDb(currentDb);
+        mockConselhos = currentDb.conselhos;
         return NextResponse.json({ success: true, id: cons.id });
       }
 
       case "DELETE_CONSELHO": {
-        mockConselhos = mockConselhos.filter(c => c.id !== body.id);
+        const currentDb = getLocalDb();
+        currentDb.conselhos = currentDb.conselhos.filter(c => c.id !== body.id);
+        saveLocalDb(currentDb);
+        mockConselhos = currentDb.conselhos;
         return NextResponse.json({ success: true });
       }
 
       case "SAVE_PERMISSOES": {
+        const currentDb = getLocalDb();
         const novasPermissoes = body.permissoes as Permissao[];
+        currentDb.permissoes = novasPermissoes;
+        saveLocalDb(currentDb);
         mockPermissoes = novasPermissoes;
         return NextResponse.json({ success: true });
       }
 
       case "GET_TEACHER_ATA": {
+        const currentDb = getLocalDb();
         const { conselhoId, disciplinaId } = body;
-        const conselho = mockConselhos.find(c => c.id === conselhoId);
+        const conselho = currentDb.conselhos.find(c => c.id === conselhoId);
         if (!conselho) return NextResponse.json({ success: false, message: "Conselho não encontrado" });
-        const turma = mockTurmas.find(t => t.id === conselho.turma_id);
-        const disciplina = mockDisciplinas.find(d => d.id === disciplinaId);
-        const alunos = mockAlunos
+        const turma = currentDb.turmas.find(t => t.id === conselho.turma_id);
+        const disciplina = currentDb.disciplinas.find(d => d.id === disciplinaId);
+        const alunos = currentDb.alunos
           .filter(a => a.turma_id === conselho.turma_id)
           .sort((a, b) => a.numero_chamada - b.numero_chamada);
-        const registros = mockRegistros.filter(
+        const registros = currentDb.registros.filter(
           r => r.conselho_id === conselhoId && r.disciplina_id === disciplinaId
         );
 
@@ -543,9 +842,10 @@ export async function POST(req: NextRequest) {
       }
 
       case "SAVE_ATA_ENTRIES": {
+        const currentDb = getLocalDb();
         const { conselhoId, disciplinaId, usuarioId, registros } = body;
         (registros as RegistroAta[]).forEach(reg => {
-          const idx = mockRegistros.findIndex(
+          const idx = currentDb.registros.findIndex(
             r => r.conselho_id === conselhoId && r.disciplina_id === disciplinaId && r.aluno_id === reg.aluno_id
           );
           const item: RegistroAta = {
@@ -562,28 +862,30 @@ export async function POST(req: NextRequest) {
           };
 
           if (idx > -1) {
-            mockRegistros[idx] = item;
+            currentDb.registros[idx] = item;
           } else {
-            mockRegistros.push(item);
+            currentDb.registros.push(item);
           }
         });
-
+        saveLocalDb(currentDb);
+        mockRegistros = currentDb.registros;
         return NextResponse.json({ success: true, message: "Registros salvos com sucesso!" });
       }
 
       case "GET_CONSOLIDATED_ATA": {
+        const currentDb = getLocalDb();
         const { conselhoId } = body;
-        const conselho = mockConselhos.find(c => c.id === conselhoId);
+        const conselho = currentDb.conselhos.find(c => c.id === conselhoId);
         if (!conselho) return NextResponse.json({ success: false, message: "Conselho não encontrado" });
-        const turma = mockTurmas.find(t => t.id === conselho.turma_id);
-        const alunos = mockAlunos
+        const turma = currentDb.turmas.find(t => t.id === conselho.turma_id);
+        const alunos = currentDb.alunos
           .filter(a => a.turma_id === conselho.turma_id)
           .sort((a, b) => a.numero_chamada - b.numero_chamada);
-        const disciplinas = [...mockDisciplinas].sort((a, b) => a.ordem - b.ordem);
-        const registros = mockRegistros.filter(r => r.conselho_id === conselhoId);
+        const disciplinas = [...currentDb.disciplinas].sort((a, b) => a.ordem - b.ordem);
+        const registros = currentDb.registros.filter(r => r.conselho_id === conselhoId);
 
         const profsIds = Array.from(new Set(registros.map(r => r.usuario_id)));
-        const professoresPreencheram = mockUsuarios
+        const professoresPreencheram = currentDb.usuarios
           .filter(u => profsIds.includes(u.id))
           .map(u => ({ id: u.id, nome: u.nome, email: u.email }));
 
@@ -601,17 +903,19 @@ export async function POST(req: NextRequest) {
       }
 
       case "SYNC_DATABASE_TO_SHEETS": {
-        // Fallback local: monta o payload e tenta enviar ao Google Apps Script
         const syncTargetUrl = String(body.scriptUrl || activeUrl).trim();
-        const syncPayload = {
-          disciplinas: mockDisciplinas,
-          turmas: mockTurmas,
-          alunos: mockAlunos,
-          usuarios: mockUsuarios,
-          conselhos: mockConselhos,
-          permissoes: mockPermissoes,
-          registros: mockRegistros,
-        };
+        const currentDb = getLocalDb();
+        const syncPayload = body.data && typeof body.data === "object" && Array.isArray(body.data.disciplinas)
+          ? body.data
+          : {
+              disciplinas: currentDb.disciplinas || [],
+              turmas: currentDb.turmas || [],
+              alunos: currentDb.alunos || [],
+              usuarios: currentDb.usuarios || [],
+              conselhos: currentDb.conselhos || [],
+              permissoes: currentDb.permissoes || [],
+              registros: currentDb.registros || [],
+            };
 
         if (syncTargetUrl && syncTargetUrl.startsWith("http") && !syncTargetUrl.includes("SEU_SCRIPT_ID_AQUI")) {
           try {
@@ -624,6 +928,7 @@ export async function POST(req: NextRequest) {
             });
             const syncData = await syncRes.json();
             if (syncData && syncData.success) {
+              saveLocalDb({ ...currentDb, ...syncPayload });
               return NextResponse.json({
                 success: true,
                 message: "Banco de dados completo salvo e sincronizado com sucesso na sua Planilha Google!",
@@ -633,21 +938,22 @@ export async function POST(req: NextRequest) {
               return NextResponse.json({
                 success: false,
                 message: syncData?.message || "A planilha Google retornou erro ao sincronizar os dados.",
-                data: syncPayload,
+                data: currentDb,
               });
             }
           } catch (syncErr: any) {
             return NextResponse.json({
               success: false,
-              message: `Não foi possível enviar para a planilha Google: ${syncErr?.message || "Falha de rede"}. Os dados locais foram preservados.`,
-              data: syncPayload,
+              message: `Não foi possível enviar para a planilha Google: ${syncErr?.message || "Falha de rede"}. Os dados locais foram preservados intactos.`,
+              data: currentDb,
             });
           }
         }
 
+        saveLocalDb({ ...currentDb, ...syncPayload });
         return NextResponse.json({
           success: true,
-          message: "Dados preparados com sucesso! Para sincronizar com o Google Drive, informe a URL do Web App.",
+          message: "Dados salvos com sucesso no banco de dados local!",
           data: syncPayload,
         });
       }

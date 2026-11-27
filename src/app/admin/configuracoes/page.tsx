@@ -36,7 +36,9 @@ import {
   Lock,
   Layers,
   Cloud,
-  ExternalLink
+  ExternalLink,
+  CloudDownload,
+  X
 } from "lucide-react";
 
 export default function ConfiguracoesPage() {
@@ -88,6 +90,13 @@ export default function ConfiguracoesPage() {
   const [copiandoCodigo, setCopiandoCodigo] = useState(false);
   const [baixandoExcel, setBaixandoExcel] = useState(false);
   const [exportUrlGoogle, setExportUrlGoogle] = useState("");
+
+  // Estados para Carregar / Importar Dados da Planilha Google
+  const [modalCarregarAberto, setModalCarregarAberto] = useState(false);
+  const [carregandoModelos, setCarregandoModelos] = useState(false);
+  const [modelosPlanilha, setModelosPlanilha] = useState<any[]>([]);
+  const [modeloSelecionado, setModeloSelecionado] = useState<string>("oficial");
+  const [importandoPlanilha, setImportandoPlanilha] = useState(false);
 
   // Estados de Zerar o Sistema
   const [textoConfirmacaoZerar, setTextoConfirmacaoZerar] = useState("");
@@ -458,23 +467,112 @@ export default function ConfiguracoesPage() {
   };
 
   // Salvar e Sincronizar Banco de Dados na Planilha Google
+  // Envia ESTRITAMENTE o estado real dos dados locais sem resetar ou sobrescrever com dados falsos
   const handleSincronizarBancoComPlanilha = async () => {
+    if (!scriptUrl) {
+      setAlerta({ tipo: "erro", texto: "Configure e salve a URL do Web App antes de sincronizar com a Planilha Google." });
+      return;
+    }
+
     setSincronizandoBanco(true);
     try {
-      const res = await fetchApi("SYNC_DATABASE_TO_SHEETS", { scriptUrl });
+      // 1. Busca os dados mais recentes do sistema para envio explícito e completo
+      const dadosAtuaisRes = await fetchApi<any>("GET_INITIAL_DATA");
+      const dadosParaEnviar = (dadosAtuaisRes.success && dadosAtuaisRes.data)
+        ? dadosAtuaisRes.data
+        : undefined;
+
+      const res = await fetchApi<any>("SYNC_DATABASE_TO_SHEETS", {
+        scriptUrl,
+        data: dadosParaEnviar
+      });
+
       if (res.success) {
         setAlerta({ 
           tipo: "ok", 
-          texto: res.message || "Banco de dados completo salvo e sincronizado na Planilha Google!" 
+          texto: res.message || "Banco de dados completo salvo e sincronizado na Planilha Google com sucesso!" 
         });
-        carregarContagens();
+        await carregarContagens();
       } else {
         setAlerta({ tipo: "erro", texto: res.message || "Erro ao sincronizar com a planilha." });
       }
     } catch {
-      setAlerta({ tipo: "erro", texto: "Falha de comunicação ao sincronizar dados com a Planilha Google." });
+      setAlerta({ tipo: "erro", texto: "Falha de comunicação ao sincronizar dados com a Planilha Google. Seus dados locais foram preservados." });
     } finally {
       setSincronizandoBanco(false);
+    }
+  };
+
+  // Abrir Modal de Carregamento / Consulta de Modelos da Planilha Google
+  const handleAbrirModalCarregar = async () => {
+    if (!scriptUrl) {
+      setAlerta({ tipo: "erro", texto: "Configure e salve a URL da Planilha Google antes de carregar dados." });
+      return;
+    }
+
+    setCarregandoModelos(true);
+    try {
+      const res = await fetchApi<any>("GET_SHEETS_MODELS", { scriptUrl });
+      const modelsList = res.models || (res.data && res.data.models) || [];
+      if (res.success && Array.isArray(modelsList) && modelsList.length > 0) {
+        setModelosPlanilha(modelsList);
+        setModeloSelecionado(modelsList[0].id);
+        setModalCarregarAberto(true);
+      } else {
+        // Modelo único padrão caso não haja lista
+        setModelosPlanilha([{
+          id: "oficial",
+          nome: "Modelo Principal Oficial (Abas Atuais da Planilha)",
+          descricao: "Importa diretamente as abas Usuarios, Disciplinas, Turmas, Alunos, etc.",
+          isPadrao: true
+        }]);
+        setModeloSelecionado("oficial");
+        setModalCarregarAberto(true);
+      }
+    } catch (err: any) {
+      setAlerta({ tipo: "erro", texto: "Falha ao consultar modelos da Planilha Google: " + (err?.message || "Erro de conexão") });
+    } finally {
+      setCarregandoModelos(false);
+    }
+  };
+
+  // Confirmar Importação dos Dados da Planilha Google para o Sistema
+  const handleConfirmarCarregamento = async () => {
+    const confirmado = window.confirm(
+      "CONFIRMAÇÃO DE SEGURANÇA:\n\n" +
+      "Isso substituirá os dados atuais do sistema pelos dados da planilha selecionada.\n\n" +
+      "Deseja continuar com a importação?"
+    );
+    if (!confirmado) return;
+
+    setImportandoPlanilha(true);
+    try {
+      const res = await fetchApi<any>("LOAD_DATABASE_FROM_SHEETS", {
+        scriptUrl,
+        modeloId: modeloSelecionado
+      });
+
+      if (res.success) {
+        setAlerta({
+          tipo: "ok",
+          texto: res.message || "Dados importados da Planilha Google com sucesso para o sistema!"
+        });
+        setModalCarregarAberto(false);
+        await carregarContagens();
+        await carregarUsuarios();
+      } else {
+        setAlerta({
+          tipo: "erro",
+          texto: res.message || "Erro ao carregar dados da Planilha Google. Seus dados locais foram preservados."
+        });
+      }
+    } catch (err: any) {
+      setAlerta({
+        tipo: "erro",
+        texto: "Erro ao importar dados da Planilha Google: " + (err?.message || "Falha de rede") + ". Seus dados locais foram preservados."
+      });
+    } finally {
+      setImportandoPlanilha(false);
     }
   };
 
@@ -1606,19 +1704,19 @@ export default function ConfiguracoesPage() {
               <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
                 <div>
                   <h3 className="font-bold text-slate-800 text-base flex items-center gap-2">
-                    <Database className="w-5 h-5 text-sky-600" />
-                    Salvar Banco de Dados na Planilha Google
+                    <Database className="w-5 h-5 text-emerald-600" />
+                    Salvar Banco de Dados na Planilha Google (Exportar)
                   </h3>
                   <p className="text-xs text-slate-500 mt-1">
-                    Grave todos os dados atuais do sistema (disciplinas, turmas, alunos, professores, conselhos e registros) diretamente na sua planilha Google Drive.
+                    Grave os dados atuais cadastrados no sistema (disciplinas, turmas, alunos, professores, conselhos e registros) diretamente na sua planilha Google Drive.
                   </p>
                 </div>
 
-                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                <div className="p-4 rounded-xl bg-emerald-50/60 border border-emerald-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                   <div>
                     <span className="font-bold text-slate-800 text-sm block">Sincronização Completa com o Google Planilhas</span>
-                    <span className="text-xs text-slate-500 block mt-0.5">
-                      Envia as {contagens.disciplinas} disciplinas, {contagens.turmas} turmas, {contagens.alunos} alunos e {contagens.professores} professores para as abas correspondentes.
+                    <span className="text-xs text-slate-600 block mt-0.5">
+                      Envia as <strong>{contagens.disciplinas}</strong> disciplinas, <strong>{contagens.turmas}</strong> turmas, <strong>{contagens.alunos}</strong> alunos e <strong>{contagens.professores}</strong> professores para a planilha.
                     </span>
                   </div>
 
@@ -1651,6 +1749,40 @@ export default function ConfiguracoesPage() {
                   >
                     <Download className="w-4 h-4 text-slate-500" />
                     Baixar Cópia do Banco de Dados (Backup JSON)
+                  </button>
+                </div>
+              </div>
+
+              {/* Card SEPARADO: Carregar / Importar Dados da Planilha Google */}
+              <div className="bg-white p-6 rounded-2xl border border-sky-200 shadow-sm space-y-4">
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <h3 className="font-bold text-slate-800 text-base flex items-center gap-2">
+                      <CloudDownload className="w-5 h-5 text-sky-600" />
+                      Carregar Dados da Planilha Google (Importar da Nuvem)
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Importe dados armazenados na planilha Google Drive para o sistema. Você poderá escolher a versão ou modelo antes de confirmar a substituição.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl bg-sky-50/70 border border-sky-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                  <div>
+                    <span className="font-bold text-slate-800 text-sm block">Restaurar Dados a partir da Planilha Conectada</span>
+                    <span className="text-xs text-slate-600 block mt-0.5">
+                      Permite consultar as abas e modelos disponíveis no Google Sheets e carregá-los com segurança para a aplicação.
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleAbrirModalCarregar}
+                    disabled={carregandoModelos || importandoPlanilha || !scriptUrl}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 rounded-lg shadow-sm hover:shadow transition cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  >
+                    {carregandoModelos ? <RefreshCw className="w-4 h-4 animate-spin" /> : <CloudDownload className="w-4 h-4" />}
+                    Carregar da Planilha Google
                   </button>
                 </div>
               </div>
@@ -1832,6 +1964,136 @@ export default function ConfiguracoesPage() {
                   </span>
                 </div>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* =========================================================================
+          MODAL: CARREGAR DADOS DA PLANILHA GOOGLE (SELEÇÃO DE MODELO/VERSÃO)
+         ========================================================================= */}
+      {modalCarregarAberto && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            {/* Cabeçalho do Modal */}
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-sky-100 text-sky-700 flex items-center justify-center">
+                  <CloudDownload className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-slate-800 text-sm">Carregar Dados da Planilha Google</h3>
+                  <p className="text-[11px] text-slate-500">Escolha a versão ou modelo e confirme a importação</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalCarregarAberto(false)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-200 transition"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Corpo do Modal */}
+            <div className="p-6 space-y-4">
+              {/* Seleção de Modelo/Versão */}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                  {modelosPlanilha.length > 1
+                    ? "Selecione o Modelo / Versão da Planilha"
+                    : "Modelo Detectado na Planilha"}
+                </label>
+
+                {modelosPlanilha.length > 1 ? (
+                  <div className="space-y-2">
+                    <select
+                      value={modeloSelecionado}
+                      onChange={(e) => setModeloSelecionado(e.target.value)}
+                      className="w-full text-xs font-semibold px-3.5 py-2.5 rounded-lg border border-slate-300 focus:border-sky-600 outline-none bg-white"
+                    >
+                      {modelosPlanilha.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.nome}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-[11px] text-slate-500">
+                      Existem {modelosPlanilha.length} versões ou abas disponíveis nesta planilha. Escolha acima qual deseja importar para o sistema.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+                    <span className="font-bold text-slate-800 text-xs block">
+                      {modelosPlanilha[0]?.nome || "Modelo Principal Oficial (Abas Atuais)"}
+                    </span>
+                    <span className="text-[11px] text-slate-500 block">
+                      {modelosPlanilha[0]?.descricao || "Importação direta das 7 abas oficiais do Google Sheets."}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Detalhes do Modelo Selecionado */}
+              {(() => {
+                const mod = modelosPlanilha.find((m) => m.id === modeloSelecionado) || modelosPlanilha[0];
+                if (!mod || !mod.contagens) return null;
+                return (
+                  <div className="grid grid-cols-4 gap-2 pt-1 text-center">
+                    <div className="p-2 rounded-lg bg-sky-50 border border-sky-100">
+                      <span className="text-[10px] uppercase font-bold text-sky-600 block">Disciplinas</span>
+                      <span className="text-sm font-bold text-slate-800">{mod.contagens.disciplinas || 0}</span>
+                    </div>
+                    <div className="p-2 rounded-lg bg-sky-50 border border-sky-100">
+                      <span className="text-[10px] uppercase font-bold text-sky-600 block">Turmas</span>
+                      <span className="text-sm font-bold text-slate-800">{mod.contagens.turmas || 0}</span>
+                    </div>
+                    <div className="p-2 rounded-lg bg-sky-50 border border-sky-100">
+                      <span className="text-[10px] uppercase font-bold text-sky-600 block">Alunos</span>
+                      <span className="text-sm font-bold text-slate-800">{mod.contagens.alunos || 0}</span>
+                    </div>
+                    <div className="p-2 rounded-lg bg-sky-50 border border-sky-100">
+                      <span className="text-[10px] uppercase font-bold text-sky-600 block">Professores</span>
+                      <span className="text-sm font-bold text-slate-800">{mod.contagens.professores ?? mod.contagens.usuarios ?? 0}</span>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Alerta de Confirmação de Segurança */}
+              <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 flex items-start gap-3 text-amber-900">
+                <AlertTriangle className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
+                <div className="text-xs space-y-1">
+                  <span className="font-bold block">Atenção: Confirmação de Substituição</span>
+                  <p className="text-amber-800">
+                    Isso substituirá os dados atuais do sistema pelos dados da planilha selecionada. Deseja continuar?
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Rodapé do Modal */}
+            <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setModalCarregarAberto(false)}
+                disabled={importandoPlanilha}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg transition disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmarCarregamento}
+                disabled={importandoPlanilha}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 rounded-lg shadow-sm transition disabled:opacity-50 cursor-pointer"
+              >
+                {importandoPlanilha ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <CloudDownload className="w-3.5 h-3.5" />
+                )}
+                Confirmar e Carregar Dados
+              </button>
             </div>
           </div>
         </div>

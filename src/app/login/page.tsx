@@ -48,22 +48,28 @@ export default function LoginPage() {
       setEmail("admin@escola.com");
       setSenha("admin123");
     } else {
-      setEmail("professor@escola.com");
-      setSenha("prof123");
+      setEmail("professor@santarosa.com");
+      setSenha("1234");
     }
     setErro(null);
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-900 via-sky-950 to-slate-900 px-4 py-8">
+    <div 
+      className="min-h-screen flex items-center justify-center px-4 py-8 bg-gradient-to-br from-[#1a0208] via-[#4C0519] to-[#25030c]"
+      style={{ backgroundColor: "var(--color-primary-dark, #4C0519)" }}
+    >
       <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-100 overflow-hidden">
         {/* Cabeçalho do Card */}
-        <div className="bg-sky-700 px-8 py-8 text-white text-center">
+        <div 
+          className="bg-[#BE123C] px-8 py-8 text-white text-center"
+          style={{ backgroundColor: "var(--color-primary, #BE123C)" }}
+        >
           <div className="w-16 h-16 bg-white/10 backdrop-blur rounded-2xl flex items-center justify-center mx-auto mb-4 border border-white/20 shadow-inner">
-            <GraduationCap className="w-9 h-9 text-sky-200" />
+            <GraduationCap className="w-9 h-9 text-rose-200" />
           </div>
           <h1 className="text-2xl font-bold tracking-tight">Conselho de Classe</h1>
-          <p className="text-sky-100 text-xs mt-1 font-light">
+          <p className="text-rose-100 text-xs mt-1 font-light">
             Sistema Oficial de Lançamento e Emissão de Atas
           </p>
         </div>
@@ -89,7 +95,7 @@ export default function LoginPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="exemplo@escola.com"
-                  className="w-full pl-11 pr-4 py-2.5 text-sm rounded-lg border border-slate-300 focus:border-sky-600 focus:ring-2 focus:ring-sky-100 outline-none transition"
+                  className="w-full pl-11 pr-4 py-2.5 text-sm rounded-lg border border-slate-300 focus:border-[#BE123C] focus:ring-2 focus:ring-rose-100 outline-none transition"
                   required
                 />
               </div>
@@ -106,7 +112,7 @@ export default function LoginPage() {
                   value={senha}
                   onChange={(e) => setSenha(e.target.value)}
                   placeholder="••••••••"
-                  className="w-full pl-11 pr-4 py-2.5 text-sm rounded-lg border border-slate-300 focus:border-sky-600 focus:ring-2 focus:ring-sky-100 outline-none transition"
+                  className="w-full pl-11 pr-4 py-2.5 text-sm rounded-lg border border-slate-300 focus:border-[#BE123C] focus:ring-2 focus:ring-rose-100 outline-none transition"
                   required
                 />
               </div>
@@ -115,7 +121,8 @@ export default function LoginPage() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full mt-2 bg-sky-700 hover:bg-sky-800 active:bg-sky-900 text-white font-medium py-2.5 px-4 rounded-lg shadow-sm hover:shadow transition flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+              className="w-full mt-2 bg-[#BE123C] hover:bg-[#9f0f32] active:bg-[#880d2b] text-white font-medium py-2.5 px-4 rounded-lg shadow-sm hover:shadow transition flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+              style={{ backgroundColor: "var(--color-primary, #BE123C)" }}
             >
               {loading ? (
                 <>
@@ -145,7 +152,7 @@ export default function LoginPage() {
               >
                 <span className="font-bold block text-slate-900">Coordenação</span>
                 <span className="text-[10px] text-slate-500 font-mono">admin@escola.com</span>
-                <span className="text-[10px] text-sky-700 font-mono block">admin123</span>
+                <span className="text-[10px] text-[#BE123C] font-mono block">*****</span>
               </button>
               <button
                 type="button"
@@ -153,8 +160,8 @@ export default function LoginPage() {
                 className="py-2 px-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md transition font-medium border border-slate-200 text-left"
               >
                 <span className="font-bold block text-slate-900">Professor</span>
-                <span className="text-[10px] text-slate-500 font-mono">professor@escola.com</span>
-                <span className="text-[10px] text-sky-700 font-mono block">prof123</span>
+                <span className="text-[10px] text-slate-500 font-mono">professor@santarosa.com</span>
+                <span className="text-[10px] text-[#BE123C] font-mono block">1234</span>
               </button>
             </div>
           </div>

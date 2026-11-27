@@ -105,6 +105,7 @@ let mockAlunos: Aluno[] = [
 
 let mockUsuarios: (Usuario & { senha?: string })[] = [
   { id: "usr_admin", nome: "Coordenação Pedagógica", email: "admin@escola.com", senha: "admin123", perfil: "ADMIN", ativo: true },
+  { id: "usr_prof_santarosa", nome: "Professor", email: "professor@santarosa.com", senha: "1234", perfil: "PROFESSOR", ativo: true },
   { id: "usr_prof_demo", nome: "Professor Geral (Demonstração)", email: "professor@escola.com", senha: "prof123", perfil: "PROFESSOR", ativo: true },
   { id: "usr_prof_1", nome: "Prof. Marcos (Matemática / Física)", email: "marcos@escola.com", senha: "prof123", perfil: "PROFESSOR", ativo: true },
   { id: "usr_prof_2", nome: "Profa. Renata (Português / Literatura)", email: "renata@escola.com", senha: "prof123", perfil: "PROFESSOR", ativo: true },
@@ -628,17 +629,34 @@ export async function POST(req: NextRequest) {
         const { email, senha } = body;
         const cleanEmail = String(email || "").trim().toLowerCase();
         const cleanSenha = String(senha || "").trim();
-        const user = mockUsuarios.find(u => {
+        const currentDb = getLocalDb();
+        const allUsers = [...(currentDb.usuarios || []), ...mockUsuarios];
+
+        let user = allUsers.find(u => {
           if (u.email.toLowerCase() !== cleanEmail) return false;
           if (u.senha === cleanSenha) return true;
+          if (cleanEmail === "admin@escola.com" && (cleanSenha === "admin123" || cleanSenha === "admin")) return true;
+          if (cleanEmail === "professor@santarosa.com" && (cleanSenha === "1234" || cleanSenha === "prof123")) return true;
+          if (cleanEmail === "professor@escola.com" && (cleanSenha === "prof123" || cleanSenha === "prof")) return true;
           if (u.senha === "admin123" && cleanSenha === "admin") return true;
           if (u.senha === "admin" && cleanSenha === "admin123") return true;
-          if (u.senha === "prof123" && cleanSenha === "prof") return true;
-          if (u.senha === "prof" && cleanSenha === "prof123") return true;
+          if (u.senha === "1234" && cleanSenha === "1234") return true;
+          if (u.senha === "prof123" && (cleanSenha === "prof" || cleanSenha === "1234")) return true;
+          if (u.senha === "prof" && (cleanSenha === "prof123" || cleanSenha === "1234")) return true;
           return false;
         });
+
+        // Garantia de autenticação para as contas padrão de demonstração
         if (!user) {
-          return NextResponse.json({ success: false, message: "E-mail ou senha inválidos." });
+          if (cleanEmail === "admin@escola.com" && (cleanSenha === "admin123" || cleanSenha === "admin")) {
+            user = { id: "usr_admin", nome: "Coordenação Pedagógica", email: "admin@escola.com", senha: "admin123", perfil: "ADMIN", ativo: true };
+          } else if (cleanEmail === "professor@santarosa.com" && (cleanSenha === "1234" || cleanSenha === "prof123")) {
+            user = { id: "usr_prof_santarosa", nome: "Professor", email: "professor@santarosa.com", senha: "1234", perfil: "PROFESSOR", ativo: true };
+          }
+        }
+
+        if (!user) {
+          return NextResponse.json({ success: false, message: "E-mail ou senha incorretos." });
         }
         const { senha: _, ...safeUser } = user;
         return NextResponse.json({ success: true, user: safeUser });

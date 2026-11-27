@@ -5,7 +5,13 @@ const SETTINGS_KEY = "ata_escola_settings";
 
 export const TEMAS_PREDEFINIDOS = [
   {
-    nome: "Azul Clássico (Padrão)",
+    nome: "Carmesim / Vinho Escolar (Padrão)",
+    corPrimaria: "#BE123C",
+    corPrimariaEscura: "#4C0519",
+    corBadge: "bg-rose-100 text-rose-800",
+  },
+  {
+    nome: "Azul Clássico Institucional",
     corPrimaria: "#0284c7",
     corPrimariaEscura: "#0c4a6e",
     corBadge: "bg-sky-100 text-sky-800",
@@ -21,12 +27,6 @@ export const TEMAS_PREDEFINIDOS = [
     corPrimaria: "#059669",
     corPrimariaEscura: "#064e3b",
     corBadge: "bg-emerald-100 text-emerald-800",
-  },
-  {
-    nome: "Vinho / Bordô Acadêmico",
-    corPrimaria: "#be123c",
-    corPrimariaEscura: "#4c0519",
-    corBadge: "bg-rose-100 text-rose-800",
   },
   {
     nome: "Índigo Real",
@@ -61,9 +61,9 @@ export const TEMAS_PREDEFINIDOS = [
 ];
 
 export const CONFIG_PADRAO: AppConfig = {
-  corPrimaria: "#0284c7",
-  corPrimariaEscura: "#0c4a6e",
-  temaNome: "Azul Clássico (Padrão)",
+  corPrimaria: "#BE123C",
+  corPrimariaEscura: "#4C0519",
+  temaNome: "Carmesim / Vinho Escolar (Padrão)",
   nomeEscola: "UNIDADE ESCOLAR / COLÉGIO ESTADUAL",
   subtituloEscola: "SECRETARIA DE ESTADO DE EDUCAÇÃO",
   logoEsquerdaUrl: "",
@@ -79,7 +79,7 @@ export function generateDarkerColor(hex: string, percent = 35): string {
   if (cleanHex.length === 3) {
     cleanHex = cleanHex.split("").map((c) => c + c).join("");
   }
-  if (cleanHex.length !== 6) return "#0c4a6e";
+  if (cleanHex.length !== 6) return "#4C0519";
 
   const num = parseInt(cleanHex, 16);
   let r = (num >> 16);
@@ -100,12 +100,13 @@ export function generateDarkerColor(hex: string, percent = 35): string {
 export function applyThemeToCss(config: AppConfig): void {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
-  if (config.corPrimaria) {
-    root.style.setProperty("--color-primary", config.corPrimaria);
-  }
-  if (config.corPrimariaEscura) {
-    root.style.setProperty("--color-primary-dark", config.corPrimariaEscura);
-  }
+  const primary = config.corPrimaria || "#BE123C";
+  const dark = config.corPrimariaEscura || "#4C0519";
+
+  root.style.setProperty("--color-primary", primary);
+  root.style.setProperty("--color-primary-dark", dark);
+  root.style.setProperty("--primary-color", primary);
+  root.style.setProperty("--topbar-color", dark);
 }
 
 export function getStoredSettings(): AppConfig {
@@ -117,6 +118,17 @@ export function getStoredSettings(): AppConfig {
       return CONFIG_PADRAO;
     }
     const parsed = { ...CONFIG_PADRAO, ...JSON.parse(data) };
+    
+    // Se o usuário ainda tinha o antigo padrão azul (#0284c7) no localStorage, migra para o novo padrão oficial
+    if (
+      !parsed.corPrimaria ||
+      (parsed.corPrimaria.toLowerCase() === "#0284c7" && parsed.corPrimariaEscura?.toLowerCase() === "#0c4a6e")
+    ) {
+      parsed.corPrimaria = CONFIG_PADRAO.corPrimaria;
+      parsed.corPrimariaEscura = CONFIG_PADRAO.corPrimariaEscura;
+      parsed.temaNome = CONFIG_PADRAO.temaNome;
+    }
+
     applyThemeToCss(parsed);
     return parsed;
   } catch {

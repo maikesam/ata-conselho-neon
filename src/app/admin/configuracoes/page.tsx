@@ -52,8 +52,8 @@ export default function ConfiguracoesPage() {
   const [logoDireita, setLogoDireita] = useState(currentConfig.logoDireitaUrl || "");
   
   // Estados do Seletor de Cores
-  const [corPrimaria, setCorPrimaria] = useState(currentConfig.corPrimaria || "#0284c7");
-  const [corPrimariaEscura, setCorPrimariaEscura] = useState(currentConfig.corPrimariaEscura || "#0c4a6e");
+  const [corPrimaria, setCorPrimaria] = useState(currentConfig.corPrimaria || "#BE123C");
+  const [corPrimariaEscura, setCorPrimariaEscura] = useState(currentConfig.corPrimariaEscura || "#4C0519");
   const [autoDark, setAutoDark] = useState(true);
 
   // Estados de Notificação
@@ -128,8 +128,8 @@ export default function ConfiguracoesPage() {
     setSubtituloEscola(currentConfig.subtituloEscola || "");
     setLogoEsquerda(currentConfig.logoEsquerdaUrl || "");
     setLogoDireita(currentConfig.logoDireitaUrl || "");
-    setCorPrimaria(currentConfig.corPrimaria || "#0284c7");
-    setCorPrimariaEscura(currentConfig.corPrimariaEscura || "#0c4a6e");
+    setCorPrimaria(currentConfig.corPrimaria || "#BE123C");
+    setCorPrimariaEscura(currentConfig.corPrimariaEscura || "#4C0519");
     if (currentConfig.googleScriptUrl && !scriptUrl) {
       setScriptUrl(currentConfig.googleScriptUrl);
     }
@@ -316,7 +316,7 @@ export default function ConfiguracoesPage() {
   const handleRestaurarCoresPadrao = () => {
     setCorPrimaria(CONFIG_PADRAO.corPrimaria);
     setCorPrimariaEscura(CONFIG_PADRAO.corPrimariaEscura);
-    setAutoDark(true);
+    setAutoDark(false);
     const novaConfig: AppConfig = {
       ...currentConfig,
       corPrimaria: CONFIG_PADRAO.corPrimaria,
@@ -324,7 +324,7 @@ export default function ConfiguracoesPage() {
       temaNome: CONFIG_PADRAO.temaNome,
     };
     saveStoredSettings(novaConfig);
-    setAlerta({ tipo: "ok", texto: "Cores restauradas para o padrão azul escolar." });
+    setAlerta({ tipo: "ok", texto: "Cores restauradas para o padrão oficial (#BE123C / #4C0519)." });
     setTimeout(() => setAlerta(null), 3000);
   };
 
@@ -1158,7 +1158,7 @@ export default function ConfiguracoesPage() {
                           type="text"
                           value={corPrimaria.toUpperCase()}
                           onChange={(e) => handleCorPrimariaChange(e.target.value)}
-                          placeholder="#0284C7"
+                          placeholder="#BE123C"
                           maxLength={7}
                           className="w-full font-mono text-sm px-3 py-2 rounded-lg border border-slate-300 uppercase font-bold text-slate-800 focus:border-sky-600 outline-none"
                         />
@@ -1199,7 +1199,7 @@ export default function ConfiguracoesPage() {
                           value={corPrimariaEscura.toUpperCase()}
                           disabled={autoDark}
                           onChange={(e) => setCorPrimariaEscura(e.target.value)}
-                          placeholder="#0C4A6E"
+                          placeholder="#4C0519"
                           maxLength={7}
                           className="w-full font-mono text-sm px-3 py-2 rounded-lg border border-slate-300 uppercase font-bold text-slate-800 focus:border-sky-600 outline-none disabled:bg-slate-200/60"
                         />

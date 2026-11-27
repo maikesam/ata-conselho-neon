@@ -19,11 +19,21 @@ export default function RootLayout({
             __html: `
               try {
                 var s = localStorage.getItem("ata_escola_settings");
+                var primary = "#BE123C";
+                var primaryDark = "#4C0519";
                 if (s) {
                   var c = JSON.parse(s);
-                  if (c.corPrimaria) document.documentElement.style.setProperty("--color-primary", c.corPrimaria);
-                  if (c.corPrimariaEscura) document.documentElement.style.setProperty("--color-primary-dark", c.corPrimariaEscura);
+                  if (c.corPrimaria && c.corPrimaria.toLowerCase() !== "#0284c7") {
+                    primary = c.corPrimaria;
+                  }
+                  if (c.corPrimariaEscura && c.corPrimariaEscura.toLowerCase() !== "#0c4a6e") {
+                    primaryDark = c.corPrimariaEscura;
+                  }
                 }
+                document.documentElement.style.setProperty("--color-primary", primary);
+                document.documentElement.style.setProperty("--color-primary-dark", primaryDark);
+                document.documentElement.style.setProperty("--primary-color", primary);
+                document.documentElement.style.setProperty("--topbar-color", primaryDark);
               } catch(e) {}
             `,
           }}

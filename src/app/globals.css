@@ -3,8 +3,10 @@
 @tailwind utilities;
 
 :root {
-  --color-primary: #0284c7;
-  --color-primary-dark: #0c4a6e;
+  --color-primary: #BE123C;
+  --color-primary-dark: #4C0519;
+  --primary-color: #BE123C;
+  --topbar-color: #4C0519;
 }
 
 @layer base {

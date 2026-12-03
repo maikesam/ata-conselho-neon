@@ -21,7 +21,7 @@ export default function ProfessorLayout({ children }: { children: React.ReactNod
   if (!authorized) {
     return (
       <div className="flex-1 flex items-center justify-center min-h-[60vh]">
-        <div className="w-8 h-8 border-4 border-sky-600 border-t-transparent rounded-full animate-spin" />
+        <div className="w-8 h-8 border-4 border-[#BE123C] border-t-transparent rounded-full animate-spin" />
       </div>
     );
   }

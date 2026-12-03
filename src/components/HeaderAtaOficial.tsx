@@ -5,7 +5,7 @@ import { useSettings } from "@/lib/settings";
 
 interface Props {
   conselho: Conselho;
-  turma: Turma;
+  turma?: Turma | null;
 }
 
 export default function HeaderAtaOficial({ conselho, turma }: Props) {
@@ -70,7 +70,7 @@ export default function HeaderAtaOficial({ conselho, turma }: Props) {
         </div>
         <div className="border border-slate-200 p-2 bg-slate-50">
           <span className="block text-[10px] text-slate-500 font-bold uppercase">Turma</span>
-          <span className="font-bold text-slate-800 text-sm">{turma.nome}</span>
+          <span className="font-bold text-slate-800 text-sm">{turma?.nome || "Turma não encontrada"}</span>
         </div>
         <div className="border border-slate-200 p-2 bg-slate-50">
           <span className="block text-[10px] text-slate-500 font-bold uppercase">Data da Reunião</span>

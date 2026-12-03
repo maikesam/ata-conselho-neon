@@ -19,6 +19,7 @@ function LiberacoesContent() {
 
   const [selectedProfId, setSelectedProfId] = useState<string>(initialProfId);
   const [selectedConselhoId, setSelectedConselhoId] = useState<string>(initialConselhoId);
+  const [dirtyScopes, setDirtyScopes] = useState<string[]>([]);
 
   const [loading, setLoading] = useState(true);
   const [salvando, setSalvando] = useState(false);
@@ -69,6 +70,9 @@ function LiberacoesContent() {
 
   // Alterna uma permissão específica
   const togglePermissao = (profId: string, conselhoId: string, discId: string) => {
+    const scopeKey = `${profId}:::${conselhoId}`;
+    setDirtyScopes((prev) => (prev.includes(scopeKey) ? prev : [...prev, scopeKey]));
+
     setPermissoes((prev) => {
       const idx = prev.findIndex(
         (p) =>
@@ -97,17 +101,62 @@ function LiberacoesContent() {
     });
   };
 
-  // Salvar permissões no Google Sheets
+  // Salvar permissões no Google Sheets enviando usuarioId e conselhoId por escopo para preservar os demais
   const handleSalvar = async () => {
     setSalvando(true);
     setMsg(null);
-    const res = await fetchApi("SAVE_PERMISSOES", { permissoes });
-    if (res.success) {
-      setMsg({ tipo: "ok", texto: "Permissões de liberação salvas com sucesso no Google Planilhas!" });
-    } else {
-      setMsg({ tipo: "erro", texto: res.message || "Erro ao salvar permissões." });
+
+    try {
+      const scopesToSave: { usuarioId: string; conselhoId: string }[] = [];
+
+      if (dirtyScopes.length > 0) {
+        dirtyScopes.forEach((key) => {
+          const [uId, cId] = key.split(":::");
+          if (uId && cId) {
+            scopesToSave.push({ usuarioId: uId, conselhoId: cId });
+          }
+        });
+      } else if (selectedProfId && selectedConselhoId && selectedConselhoId !== "ALL") {
+        scopesToSave.push({ usuarioId: selectedProfId, conselhoId: selectedConselhoId });
+      } else if (selectedProfId && selectedConselhoId === "ALL") {
+        conselhos.forEach((c) => {
+          scopesToSave.push({ usuarioId: selectedProfId, conselhoId: c.id });
+        });
+      }
+
+      if (scopesToSave.length > 0) {
+        for (const scope of scopesToSave) {
+          const permissoesEscopo = permissoes.filter(
+            (p) =>
+              String(p.usuario_id) === String(scope.usuarioId) &&
+              String(p.conselho_id) === String(scope.conselhoId)
+          );
+          const res = await fetchApi("SAVE_PERMISSOES", {
+            permissoes: permissoesEscopo,
+            usuarioId: scope.usuarioId,
+            conselhoId: scope.conselhoId,
+          });
+          if (!res.success) {
+            setMsg({ tipo: "erro", texto: res.message || "Erro ao salvar permissões." });
+            setSalvando(false);
+            return;
+          }
+        }
+        setDirtyScopes([]);
+        setMsg({ tipo: "ok", texto: "Permissões de liberação salvas com sucesso!" });
+      } else {
+        const res = await fetchApi("SAVE_PERMISSOES", { permissoes });
+        if (res.success) {
+          setMsg({ tipo: "ok", texto: "Permissões de liberação salvas com sucesso!" });
+        } else {
+          setMsg({ tipo: "erro", texto: res.message || "Erro ao salvar permissões." });
+        }
+      }
+    } catch {
+      setMsg({ tipo: "erro", texto: "Erro de comunicação ao salvar permissões." });
+    } finally {
+      setSalvando(false);
     }
-    setSalvando(false);
   };
 
   const professorAtual = usuarios.find((u) => u.id === selectedProfId);

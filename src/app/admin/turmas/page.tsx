@@ -61,10 +61,27 @@ export default function TurmasPage() {
       .map((l) => l.trim())
       .filter((l) => l.length > 0);
 
-    const alunosArray = linhas.map((nome, idx) => ({
-      numero_chamada: idx + 1,
-      nome_completo: nome.replace(/^\d+[\.\-\s]+/, "").trim(), // Limpa números no início se o usuário já tiver colado com número
-    }));
+    // Preserva IDs dos alunos já cadastrados quando editando a turma para não perder vínculos na Ata
+    const alunosExistentesDaTurma = form.id
+      ? alunos.filter((a) => String(a.turma_id) === String(form.id))
+      : [];
+    const idsUsados = new Set<string>();
+
+    const alunosArray = linhas.map((nome, idx) => {
+      const nomeLimpo = nome.replace(/^\d+[\.\-\s]+/, "").trim(); // Limpa números no início se o usuário já tiver colado com número
+      const nomeNorm = nomeLimpo.toLowerCase();
+      const matchExistente = alunosExistentesDaTurma.find(
+        (a) => !idsUsados.has(a.id) && a.nome_completo.trim().toLowerCase() === nomeNorm
+      );
+      if (matchExistente) {
+        idsUsados.add(matchExistente.id);
+      }
+      return {
+        id: matchExistente?.id,
+        numero_chamada: idx + 1,
+        nome_completo: nomeLimpo,
+      };
+    });
 
     const turmaPayload = {
       id: form.id,

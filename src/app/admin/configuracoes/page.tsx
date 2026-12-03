@@ -140,11 +140,18 @@ export default function ConfiguracoesPage() {
     try {
       const res = await fetchApi<{ usuarios: Usuario[] }>("GET_INITIAL_DATA");
       if (res.success && res.data?.usuarios) {
-        setUsuarios(res.data.usuarios);
-        if (res.data.usuarios.length > 0 && !usuarioSelecionadoId) {
-          const prof = res.data.usuarios.find(u => u.perfil === "PROFESSOR") || res.data.usuarios[0];
-          setUsuarioSelecionadoId(prof.id);
-        }
+        const lista = res.data.usuarios;
+        setUsuarios(lista);
+        setUsuarioSelecionadoId((prevId) => {
+          if (prevId && lista.some((u) => u.id === prevId)) {
+            return prevId;
+          }
+          if (lista.length > 0) {
+            const prof = lista.find((u) => u.perfil === "PROFESSOR") || lista[0];
+            return prof.id;
+          }
+          return "";
+        });
       }
     } catch {
       // Falha silenciosa
@@ -157,9 +164,7 @@ export default function ConfiguracoesPage() {
     try {
       const res = await fetchApi<{ scriptUrl: string; isConfigured: boolean; mode: string }>("GET_SHEETS_CONFIG");
       if (res.success) {
-        if (res.scriptUrl) {
-          setScriptUrl(res.scriptUrl);
-        }
+        setScriptUrl(res.scriptUrl || "");
         setStatusPlanilha(res.isConfigured ? "conectado" : "local");
       } else {
         setStatusPlanilha("local");
@@ -420,15 +425,19 @@ export default function ConfiguracoesPage() {
   };
 
   // Salvar URL da Planilha Google
-  const handleSalvarUrlPlanilha = async () => {
+  const handleSalvarUrlPlanilha = async (urlOverride?: string) => {
+    const urlParaSalvar = (typeof urlOverride === "string" ? urlOverride : scriptUrl).trim();
     setSalvandoUrlPlanilha(true);
     try {
-      const res = await fetchApi("SAVE_SHEETS_URL", { scriptUrl });
+      const res = await fetchApi("SAVE_SHEETS_URL", { scriptUrl: urlParaSalvar });
       if (res.success) {
-        saveStoredSettings({ ...currentConfig, googleScriptUrl: scriptUrl });
+        setScriptUrl(urlParaSalvar);
+        setExportUrlGoogle("");
+        setLatenciaPlanilha(null);
+        saveStoredSettings({ ...currentConfig, googleScriptUrl: urlParaSalvar });
         setAlerta({ tipo: "ok", texto: res.message || "URL da planilha salva com sucesso!" });
-        if (scriptUrl) {
-          handleTestarConexao();
+        if (urlParaSalvar) {
+          await handleTestarConexao(urlParaSalvar);
         } else {
           setStatusPlanilha("local");
         }
@@ -443,10 +452,11 @@ export default function ConfiguracoesPage() {
   };
 
   // Testar Conexão com a Planilha Google
-  const handleTestarConexao = async () => {
+  const handleTestarConexao = async (urlOverride?: string) => {
+    const urlAlvo = (typeof urlOverride === "string" ? urlOverride : scriptUrl).trim();
     setTestandoConexao(true);
     try {
-      const res = await fetchApi("TEST_SHEETS_CONNECTION", { scriptUrl });
+      const res = await fetchApi("TEST_SHEETS_CONNECTION", { scriptUrl: urlAlvo });
       if (res.success) {
         setStatusPlanilha("conectado");
         setLatenciaPlanilha(res.latencyMs || null);
@@ -576,11 +586,11 @@ export default function ConfiguracoesPage() {
     }
   };
 
-  // Baixar Backup JSON do Banco de Dados
+  // Baixar Backup JSON do Banco de Dados (somente leitura)
   const handleBaixarBackup = async () => {
     try {
-      const res = await fetchApi("SYNC_DATABASE_TO_SHEETS", { scriptUrl });
-      if (res.data) {
+      const res = await fetchApi("GET_FULL_BACKUP", { scriptUrl });
+      if (res.success && res.data) {
         const jsonStr = JSON.stringify(res.data, null, 2);
         const blob = new Blob([jsonStr], { type: "application/json" });
         const url = URL.createObjectURL(blob);
@@ -592,6 +602,8 @@ export default function ConfiguracoesPage() {
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
         setAlerta({ tipo: "ok", texto: "Cópia do banco de dados baixada com sucesso!" });
+      } else {
+        setAlerta({ tipo: "erro", texto: res.message || "Erro ao gerar arquivo de backup." });
       }
     } catch {
       setAlerta({ tipo: "erro", texto: "Erro ao gerar arquivo de backup." });
@@ -648,12 +660,23 @@ export default function ConfiguracoesPage() {
     try {
       const res = await fetchApi<{ code: string }>("GET_CODE_GS");
       if (res.success && res.code) {
-        await navigator.clipboard.writeText(res.code);
+        try {
+          await navigator.clipboard.writeText(res.code);
+        } catch {
+          const textarea = document.createElement("textarea");
+          textarea.value = res.code;
+          textarea.style.position = "fixed";
+          textarea.style.opacity = "0";
+          document.body.appendChild(textarea);
+          textarea.select();
+          document.execCommand("copy");
+          document.body.removeChild(textarea);
+        }
         setCopiouCodigoScript(true);
         setTimeout(() => setCopiouCodigoScript(false), 4000);
         setAlerta({ tipo: "ok", texto: "Código do Google Apps Script copiado para a área de transferência!" });
       } else {
-        setAlerta({ tipo: "erro", texto: "Não foi possível carregar o código para cópia." });
+        setAlerta({ tipo: "erro", texto: res.message || "Não foi possível carregar o código para cópia." });
       }
     } catch {
       setAlerta({ tipo: "erro", texto: "Erro ao copiar código." });
@@ -702,11 +725,31 @@ export default function ConfiguracoesPage() {
     }
   };
 
-  const usuarioSelecionado = usuarios.find(u => u.id === usuarioSelecionadoId);
-  const usuariosFiltrados = usuarios.filter(u => 
-    u.nome.toLowerCase().includes(buscaUsuario.toLowerCase()) || 
-    u.email.toLowerCase().includes(buscaUsuario.toLowerCase())
+  const termoBuscaUsuario = buscaUsuario.trim().toLowerCase();
+  const usuariosFiltrados = usuarios.filter(
+    (u) =>
+      u.nome.toLowerCase().includes(termoBuscaUsuario) ||
+      u.email.toLowerCase().includes(termoBuscaUsuario)
   );
+  const usuarioSelecionado = usuariosFiltrados.find((u) => u.id === usuarioSelecionadoId) || null;
+
+  const handleBuscaUsuarioChange = (novoTermo: string) => {
+    setBuscaUsuario(novoTermo);
+    const termo = novoTermo.trim().toLowerCase();
+    const filtrados = usuarios.filter(
+      (u) =>
+        u.nome.toLowerCase().includes(termo) ||
+        u.email.toLowerCase().includes(termo)
+    );
+
+    if (filtrados.length === 1) {
+      setUsuarioSelecionadoId(filtrados[0].id);
+      setSenhaCopiada(false);
+    } else if (!filtrados.some((u) => u.id === usuarioSelecionadoId)) {
+      setUsuarioSelecionadoId("");
+      setSenhaCopiada(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -1478,19 +1521,26 @@ export default function ConfiguracoesPage() {
                     <input
                       type="text"
                       value={buscaUsuario}
-                      onChange={(e) => setBuscaUsuario(e.target.value)}
+                      onChange={(e) => handleBuscaUsuarioChange(e.target.value)}
                       placeholder="Filtrar por nome ou e-mail..."
                       className="w-full text-xs px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 focus:bg-white focus:border-sky-600 outline-none"
                     />
                   </div>
 
                   <select
-                    value={usuarioSelecionadoId}
-                    onChange={(e) => setUsuarioSelecionadoId(e.target.value)}
+                    value={usuarioSelecionado ? usuarioSelecionado.id : ""}
+                    onChange={(e) => {
+                      setUsuarioSelecionadoId(e.target.value);
+                      setSenhaCopiada(false);
+                    }}
                     className="w-full text-xs px-3.5 py-2.5 rounded-lg border border-slate-300 focus:border-sky-600 focus:ring-1 focus:ring-sky-600 outline-none bg-white font-medium"
                     required
                   >
-                    <option value="">-- Selecione um usuário --</option>
+                    <option value="">
+                      {usuariosFiltrados.length === 0
+                        ? "-- Nenhum usuário encontrado --"
+                        : "-- Selecione um usuário --"}
+                    </option>
                     {usuariosFiltrados.map((u) => (
                       <option key={u.id} value={u.id}>
                         {u.nome} ({u.email}) - [{u.perfil}]
@@ -1501,10 +1551,15 @@ export default function ConfiguracoesPage() {
 
                 {/* Usuário Selecionado Card Resumo */}
                 {usuarioSelecionado && (
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs">
-                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Usuário Selecionado:</span>
-                    <span className="font-bold text-slate-800 text-sm block">{usuarioSelecionado.nome}</span>
-                    <span className="text-slate-500 font-mono text-[11px] block">{usuarioSelecionado.email}</span>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs flex items-center justify-between gap-2">
+                    <div>
+                      <span className="text-[10px] uppercase font-bold text-slate-400 block">Usuário Selecionado:</span>
+                      <span className="font-bold text-slate-800 text-sm block">{usuarioSelecionado.nome}</span>
+                      <span className="text-slate-500 font-mono text-[11px] block">{usuarioSelecionado.email}</span>
+                    </div>
+                    <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-700 font-bold text-[10px] uppercase">
+                      {usuarioSelecionado.perfil}
+                    </span>
                   </div>
                 )}
 
@@ -1636,7 +1691,7 @@ export default function ConfiguracoesPage() {
             <div className="flex items-center gap-2 self-end sm:self-center">
               <button
                 type="button"
-                onClick={handleTestarConexao}
+                onClick={() => handleTestarConexao()}
                 disabled={testandoConexao || !scriptUrl}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-white border border-slate-200 shadow-sm hover:bg-slate-50 transition cursor-pointer disabled:opacity-50 text-slate-700"
               >
@@ -1681,15 +1736,16 @@ export default function ConfiguracoesPage() {
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
                     <button
                       type="button"
-                      onClick={() => { setScriptUrl(""); handleSalvarUrlPlanilha(); }}
-                      className="text-xs text-slate-500 hover:text-slate-800 transition"
+                      onClick={() => handleSalvarUrlPlanilha("")}
+                      disabled={salvandoUrlPlanilha}
+                      className="text-xs text-slate-500 hover:text-slate-800 transition cursor-pointer"
                     >
                       Limpar URL (Usar Modo Local)
                     </button>
 
                     <button
                       type="button"
-                      onClick={handleSalvarUrlPlanilha}
+                      onClick={() => handleSalvarUrlPlanilha()}
                       disabled={salvandoUrlPlanilha}
                       className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg shadow-sm hover:shadow transition cursor-pointer disabled:opacity-60"
                     >

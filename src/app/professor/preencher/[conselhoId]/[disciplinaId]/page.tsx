@@ -198,13 +198,13 @@ export default function PreencherAtaPage() {
           </button>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-sm font-bold text-slate-900">{turma.nome}</h1>
+              <h1 className="text-sm font-bold text-slate-900">{turma?.nome || "Turma"}</h1>
               <span className="px-2 py-0.5 rounded bg-sky-100 text-sky-800 text-[10px] font-bold uppercase">
-                {disciplina.sigla} - {disciplina.nome}
+                {disciplina?.sigla || "-"} - {disciplina?.nome || "Disciplina"}
               </span>
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              {conselho.titulo} • Total de Estudantes: {alunos.length}
+              {conselho?.titulo || "Conselho"} • Total de Estudantes: {alunos.length}
             </p>
           </div>
         </div>
@@ -235,7 +235,7 @@ export default function PreencherAtaPage() {
         <p className="font-semibold mb-1">Instruções de Preenchimento:</p>
         <p className="text-sky-800 leading-relaxed">
           Assinale com um clique nos checkboxes os alunos que apresentam cada um dos 4 critérios na sua disciplina (
-          <strong>{disciplina.sigla}</strong>). Ao finalizar, clique em <strong>"Salvar Registros"</strong> para registrar
+          <strong>{disciplina?.sigla || "-"}</strong>). Ao finalizar, clique em <strong>&quot;Salvar Registros&quot;</strong> para registrar
           sua participação no Conselho de Classe.
         </p>
       </div>

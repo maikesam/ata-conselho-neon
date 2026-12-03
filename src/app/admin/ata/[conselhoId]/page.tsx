@@ -90,7 +90,7 @@ export default function AtaConsolidadaPage() {
           <div>
             <h1 className="text-sm font-bold text-slate-800 flex items-center gap-2">
               <FileCheck className="w-4 h-4 text-sky-600" />
-              Ata Consolidada Oficial • {turma.nome}
+              Ata Consolidada Oficial • {turma?.nome || "Turma não encontrada"}
             </h1>
             <p className="text-xs text-slate-500">
               {conselho.trimestre} / {conselho.ano} • {professoresPreencheram.length} professores com registros enviados

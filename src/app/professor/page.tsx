@@ -32,7 +32,7 @@ export default function ProfessorDashboardPage() {
       turmas: Turma[];
       disciplinas: Disciplina[];
       permissoes: Permissao[];
-    }>("GET_INITIAL_DATA");
+    }>("GET_INITIAL_DATA", { usuarioId: userId });
 
     if (res.success && res.data) {
       const { conselhos, turmas, disciplinas, permissoes } = res.data;

@@ -29,7 +29,7 @@ function isValidScriptUrl(url: string): boolean {
 async function callGoogleAppsScript(
   targetUrl: string,
   payload: Record<string, any>,
-  timeoutMs = 20000
+  timeoutMs = 35000
 ): Promise<{ ok: boolean; data?: any; message?: string }> {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
@@ -43,17 +43,48 @@ async function callGoogleAppsScript(
       cache: "no-store",
       signal: controller.signal,
     });
-    clearTimeout(timeoutId);
 
+    const contentType = (res.headers.get("content-type") || "").toLowerCase();
     const rawText = await res.text();
+    const trimmed = rawText.trim();
+
+    // Detecta explicitamente respostas HTML antes de tentar JSON.parse (ex.: página de login/permissão do Google)
+    const isHtmlResponse =
+      contentType.includes("text/html") ||
+      /^<(?:!doctype|html|head|body|script)/i.test(trimmed);
+
+    if (isHtmlResponse) {
+      const lowerHtml = trimmed.toLowerCase();
+      const isLoginOrAuthPage =
+        lowerHtml.includes("accounts.google.com") ||
+        lowerHtml.includes("servicelogin") ||
+        lowerHtml.includes("fazer login") ||
+        lowerHtml.includes("sign in") ||
+        lowerHtml.includes("authorization");
+
+      return {
+        ok: false,
+        message: isLoginOrAuthPage
+          ? "O Google Apps Script retornou uma página de login/autorização (HTML) em vez de JSON. Na implantação do Web App, defina 'Quem tem acesso' como 'Qualquer pessoa' e confirme se a URL termina com /exec."
+          : `O Google Apps Script retornou HTML (HTTP ${res.status}) em vez de JSON. Verifique se o Web App foi implantado corretamente com o código atualizado e se a URL termina com /exec.`,
+      };
+    }
+
+    if (!trimmed) {
+      return {
+        ok: false,
+        message: `O Google Apps Script retornou uma resposta vazia (HTTP ${res.status}).`,
+      };
+    }
+
     let parsed: any = null;
     try {
-      parsed = rawText ? JSON.parse(rawText) : null;
+      parsed = JSON.parse(trimmed);
     } catch {
       return {
         ok: false,
         message:
-          "O Google Apps Script retornou uma resposta inválida (não-JSON). Verifique se a URL termina com /exec e se o Web App está publicado com acesso 'Qualquer pessoa'.",
+          "O Google Apps Script retornou uma resposta em formato inválido (não-JSON). Verifique a implantação do Web App e tente novamente.",
       };
     }
 
@@ -69,20 +100,21 @@ async function callGoogleAppsScript(
     if (!parsed || typeof parsed !== "object") {
       return {
         ok: false,
-        message: "O Google Apps Script retornou uma resposta vazia ou malformada.",
+        message: "O Google Apps Script retornou uma resposta JSON inválida.",
       };
     }
 
     return { ok: true, data: parsed };
   } catch (err: any) {
-    clearTimeout(timeoutId);
     const isAbort = err?.name === "AbortError";
     return {
       ok: false,
       message: isAbort
-        ? "Tempo limite excedido ao comunicar com o Google Apps Script."
+        ? `Tempo limite excedido (${Math.round(timeoutMs / 1000)}s) ao comunicar com o Google Apps Script. Tente novamente em alguns instantes.`
         : `Falha de comunicação com o Google Apps Script: ${err?.message || "Erro de rede"}.`,
     };
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
@@ -278,7 +310,7 @@ export async function POST(req: NextRequest) {
       }
 
       const startTime = Date.now();
-      const result = await callGoogleAppsScript(targetUrl, { action: "PING" }, 10000);
+      const result = await callGoogleAppsScript(targetUrl, { action: "PING" }, 30000);
       const latencyMs = Date.now() - startTime;
 
       if (!result.ok) {

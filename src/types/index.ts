@@ -29,7 +29,7 @@ export interface Aluno {
   nome_completo: string;
 }
 
-export type StatusConselho = 'ABERTO' | 'CONCLUIDO' | 'ARQUIVADO';
+export type StatusConselho = 'ABERTO' | 'CONCLUIDO' | 'ARQUIVADO' | 'FECHADO';
 
 export interface Conselho {
   id: string;
@@ -69,6 +69,7 @@ export interface InitialDataResponse {
   conselhos: Conselho[];
   usuarios: Usuario[];
   permissoes: Permissao[];
+  registrosAta?: RegistroAta[];
 }
 
 export interface TeacherAtaData {
@@ -134,4 +135,6 @@ export interface ApiResponse<T = any> {
   spreadsheetId?: string;
   models?: any[];
   contagens?: any;
+  hasDatabase?: boolean;
+  mode?: string;
 }

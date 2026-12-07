@@ -1,0 +1,85 @@
+import { neon, NeonQueryFunction } from "@neondatabase/serverless";
+import crypto from "crypto";
+
+let cachedSql: NeonQueryFunction<false, false> | null = null;
+let schemaEnsured = false;
+let schemaPromise: Promise<void> | null = null;
+
+/**
+ * Obtém e valida a string de conexão DATABASE_URL.
+ */
+export function getDatabaseUrl(): string {
+  const url = String(process.env.DATABASE_URL || "").trim();
+  if (!url) {
+    throw new Error(
+      "Variável de ambiente DATABASE_URL não está definida. Configure DATABASE_URL no arquivo .env.local para conectar ao PostgreSQL (Neon)."
+    );
+  }
+  return url;
+}
+
+/**
+ * Retorna a instância configurada do cliente serverless do Neon.
+ */
+export function getDb(): NeonQueryFunction<false, false> {
+  if (!cachedSql) {
+    const url = getDatabaseUrl();
+    cachedSql = neon(url);
+  }
+  return cachedSql;
+}
+
+/**
+ * Gera o hash SHA-256 em hexadecimal para armazenamento e validação de senhas.
+ */
+export function hashPassword(password: string): string {
+  return crypto.createHash("sha256").update(String(password)).digest("hex");
+}
+
+/**
+ * Verifica se uma string já está no formato SHA-256 hexadecimal (64 caracteres).
+ */
+export function isSha256Hex(value: string): boolean {
+  return /^[a-f0-9]{64}$/i.test(String(value || "").trim());
+}
+
+/**
+ * Garante de forma idempotente as colunas adicionais necessárias para compatibilidade
+ * total entre o schema PostgreSQL e o frontend (ordem/padrao em disciplinas, etapa em turmas, turma_id em conselhos).
+ */
+export async function ensureSchema(): Promise<void> {
+  if (schemaEnsured) return;
+  if (schemaPromise) return schemaPromise;
+
+  schemaPromise = (async () => {
+    const sql = getDb();
+    await sql`ALTER TABLE disciplinas ADD COLUMN IF NOT EXISTS ordem integer NOT NULL DEFAULT 0`;
+    await sql`ALTER TABLE disciplinas ADD COLUMN IF NOT EXISTS padrao boolean NOT NULL DEFAULT false`;
+    await sql`ALTER TABLE turmas ADD COLUMN IF NOT EXISTS etapa text`;
+    await sql`ALTER TABLE conselhos ADD COLUMN IF NOT EXISTS turma_id text REFERENCES turmas(id) ON DELETE SET NULL`;
+    schemaEnsured = true;
+  })().finally(() => {
+    schemaPromise = null;
+  });
+
+  return schemaPromise;
+}
+
+/**
+ * Caso a tabela usuarios esteja completamente vazia no primeiro acesso,
+ * cria automaticamente o administrador inicial (admin@escola.com / admin123).
+ */
+export async function ensureInitialAdmin(): Promise<void> {
+  const sql = getDb();
+  const rows = await sql`SELECT COUNT(*)::int AS total FROM usuarios`;
+  const total = Number(rows[0]?.total || 0);
+
+  if (total === 0) {
+    const adminHash = hashPassword("admin123");
+    await sql`
+      INSERT INTO usuarios (id, nome, email, senha_hash, perfil, ativo)
+      VALUES ('usr_admin', 'Coordenação Pedagógica', 'admin@escola.com', ${adminHash}, 'ADMIN', true)
+      ON CONFLICT (email) DO NOTHING
+    `;
+  }
+}

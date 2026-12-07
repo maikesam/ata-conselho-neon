@@ -79,13 +79,16 @@ export default function ConfiguracoesPage() {
   const [salvandoOutraSenha, setSalvandoOutraSenha] = useState(false);
   const [senhaCopiada, setSenhaCopiada] = useState(false);
 
-  // Estados do Google Planilhas
+  // Estados do Banco de Dados (Neon) & Google Planilhas
+  const [hasDatabase, setHasDatabase] = useState(true);
   const [scriptUrl, setScriptUrl] = useState("");
   const [statusPlanilha, setStatusPlanilha] = useState<"verificando" | "conectado" | "local" | "erro">("verificando");
   const [latenciaPlanilha, setLatenciaPlanilha] = useState<number | null>(null);
   const [testandoConexao, setTestandoConexao] = useState(false);
   const [salvandoUrlPlanilha, setSalvandoUrlPlanilha] = useState(false);
   const [sincronizandoBanco, setSincronizandoBanco] = useState(false);
+  const [restaurandoBackup, setRestaurandoBackup] = useState(false);
+  const [importandoSheetsDireto, setImportandoSheetsDireto] = useState(false);
   const [copiouCodigoScript, setCopiouCodigoScript] = useState(false);
   const [copiandoCodigo, setCopiandoCodigo] = useState(false);
   const [baixandoExcel, setBaixandoExcel] = useState(false);
@@ -113,6 +116,7 @@ export default function ConfiguracoesPage() {
   // Refs para inputs de arquivo
   const fileInputEsquerdaRef = useRef<HTMLInputElement>(null);
   const fileInputDireitaRef = useRef<HTMLInputElement>(null);
+  const fileInputBackupRef = useRef<HTMLInputElement>(null);
 
   // Carregar dados iniciais
   useEffect(() => {
@@ -162,9 +166,10 @@ export default function ConfiguracoesPage() {
 
   const carregarConfigPlanilha = async () => {
     try {
-      const res = await fetchApi<{ scriptUrl: string; isConfigured: boolean; mode: string }>("GET_SHEETS_CONFIG");
+      const res = await fetchApi<{ scriptUrl: string; isConfigured: boolean; hasDatabase?: boolean; mode: string }>("GET_SHEETS_CONFIG");
       if (res.success) {
         setScriptUrl(res.scriptUrl || "");
+        setHasDatabase(res.hasDatabase ?? true);
         setStatusPlanilha(res.isConfigured ? "conectado" : "local");
       } else {
         setStatusPlanilha("local");
@@ -610,6 +615,85 @@ export default function ConfiguracoesPage() {
     }
   };
 
+  // Restaurar Backup JSON diretamente para as tabelas PostgreSQL no Neon
+  const handleRestaurarBackupJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setRestaurandoBackup(true);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      if (!parsed || typeof parsed !== "object") {
+        throw new Error("O arquivo selecionado não é um JSON de backup válido.");
+      }
+
+      const confirmado = window.confirm(
+        `Deseja restaurar o arquivo "${file.name}" para o banco PostgreSQL (Neon)?\n\n` +
+        "Os registros existentes serão atualizados sem duplicação (via ON CONFLICT)."
+      );
+      if (!confirmado) return;
+
+      const res = await fetchApi<any>("RESTORE_BACKUP", { data: parsed });
+      if (res.success) {
+        setAlerta({
+          tipo: "ok",
+          texto: res.message || "Backup JSON restaurado com sucesso no PostgreSQL (Neon)!",
+        });
+        await carregarContagens();
+        await carregarUsuarios();
+      } else {
+        setAlerta({ tipo: "erro", texto: res.message || "Erro ao restaurar backup JSON." });
+      }
+    } catch (err: any) {
+      setAlerta({
+        tipo: "erro",
+        texto: err?.message || "Não foi possível ler ou restaurar o arquivo JSON selecionado.",
+      });
+    } finally {
+      e.target.value = "";
+      setRestaurandoBackup(false);
+    }
+  };
+
+  // Importação direta em um clique da Planilha Google para o Neon PostgreSQL
+  const handleImportarDiretoDoSheets = async () => {
+    if (!scriptUrl) {
+      setAlerta({ tipo: "erro", texto: "Configure a URL da Planilha Google para importar os dados." });
+      return;
+    }
+    const confirmado = window.confirm(
+      "Importar dados atuais da Planilha Google para o PostgreSQL (Neon)?\n\n" +
+      "Os registros da planilha serão sincronizados para as tabelas do Neon sem duplicação."
+    );
+    if (!confirmado) return;
+
+    setImportandoSheetsDireto(true);
+    try {
+      const res = await fetchApi<any>("IMPORT_FROM_SHEETS", { scriptUrl });
+      if (res.success) {
+        setAlerta({
+          tipo: "ok",
+          texto: res.message || "Dados importados da Planilha Google para o Neon com sucesso!",
+        });
+        await carregarContagens();
+        await carregarUsuarios();
+      } else {
+        setAlerta({
+          tipo: "erro",
+          texto: res.message || "Erro ao importar dados da Planilha Google para o Neon.",
+        });
+      }
+    } catch (err: any) {
+      setAlerta({
+        tipo: "erro",
+        texto: "Falha de comunicação ao importar da Planilha Google: " + (err?.message || "Erro de rede"),
+      });
+    } finally {
+      setImportandoSheetsDireto(false);
+    }
+  };
+
   // Baixar Planilha como Excel (.xlsx) via Export URL do Google
   const handleBaixarExcel = async () => {
     if (!scriptUrl) {
@@ -850,8 +934,8 @@ export default function ConfiguracoesPage() {
               : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
           }`}
         >
-          <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-          Google Planilhas (Banco de Dados)
+          <Database className="w-4 h-4 text-emerald-600" />
+          Banco de Dados (Neon &amp; Backup)
         </button>
 
         <button
@@ -1637,53 +1721,44 @@ export default function ConfiguracoesPage() {
       )}
 
       {/* =========================================================================
-          ABA 4: GOOGLE PLANILHAS (BANCO DE DADOS EM NUVEM)
+          ABA 4: BANCO DE DADOS NEON POSTGRESQL, BACKUP JSON E MIGRAÇÃO DO SHEETS
          ========================================================================= */}
       {activeTab === "planilha" && (
         <div className="space-y-6">
-          {/* Banner de Status da Conexão */}
+          {/* Banner de Status da Conexão Neon + Google Sheets */}
           <div className={`p-5 rounded-2xl border shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 ${
-            statusPlanilha === "conectado" 
+            hasDatabase
               ? "bg-emerald-50/80 border-emerald-200 text-emerald-900"
-              : statusPlanilha === "erro"
-              ? "bg-red-50 border-red-200 text-red-900"
-              : "bg-sky-50 border-sky-200 text-sky-900"
+              : "bg-red-50 border-red-200 text-red-900"
           }`}>
             <div className="flex items-center gap-3.5">
               <div className={`w-12 h-12 rounded-xl flex items-center justify-center shadow-inner ${
-                statusPlanilha === "conectado"
-                  ? "bg-emerald-600 text-white"
-                  : statusPlanilha === "erro"
-                  ? "bg-red-600 text-white"
-                  : "bg-sky-600 text-white"
+                hasDatabase ? "bg-emerald-600 text-white" : "bg-red-600 text-white"
               }`}>
-                <FileSpreadsheet className="w-6 h-6" />
+                <Database className="w-6 h-6" />
               </div>
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <h2 className="font-bold text-base">
-                    {statusPlanilha === "conectado" 
-                      ? "Conectado ao Google Planilhas" 
-                      : statusPlanilha === "erro"
-                      ? "Falha ao Conectar à Planilha"
-                      : "Modo de Banco de Dados Local (Em Memória)"}
+                    {hasDatabase
+                      ? "Banco de Dados PostgreSQL (Neon) Ativo"
+                      : "DATABASE_URL não configurada"}
                   </h2>
                   <span className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded-full ${
-                    statusPlanilha === "conectado"
-                      ? "bg-emerald-200 text-emerald-900"
-                      : statusPlanilha === "erro"
-                      ? "bg-red-200 text-red-900"
-                      : "bg-sky-200 text-sky-900"
+                    hasDatabase ? "bg-emerald-200 text-emerald-900" : "bg-red-200 text-red-900"
                   }`}>
-                    {statusPlanilha === "conectado" ? "Online" : statusPlanilha === "erro" ? "Erro" : "Local"}
+                    {hasDatabase ? "Neon Online" : "Offline"}
                   </span>
+                  {statusPlanilha === "conectado" && (
+                    <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-900">
+                      Google Sheets Configurado{latenciaPlanilha ? ` (${latenciaPlanilha}ms)` : ""}
+                    </span>
+                  )}
                 </div>
                 <p className="text-xs opacity-80 mt-0.5">
-                  {statusPlanilha === "conectado"
-                    ? `Sincronização ativa com o Google Drive via Apps Script${latenciaPlanilha ? ` • Resposta em ${latenciaPlanilha}ms` : ""}.`
-                    : statusPlanilha === "erro"
-                    ? "A URL informada não respondeu aos testes de conexão. Verifique se o Web App foi implantado com 'Quem tem acesso: Qualquer pessoa'."
-                    : "O sistema está operando localmente. Configure sua planilha do Google Drive para armazenamento permanente na nuvem."}
+                  {hasDatabase
+                    ? "Todos os dados (usuários, disciplinas, turmas, alunos, conselhos, permissões e atas) estão sendo persistidos diretamente no PostgreSQL Neon."
+                    : "Configure a variável DATABASE_URL no arquivo .env.local para conectar ao banco PostgreSQL Neon."}
                 </p>
               </div>
             </div>
@@ -1696,23 +1771,130 @@ export default function ConfiguracoesPage() {
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-white border border-slate-200 shadow-sm hover:bg-slate-50 transition cursor-pointer disabled:opacity-50 text-slate-700"
               >
                 {testandoConexao ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-                Testar Conexão
+                Testar Google Sheets
               </button>
             </div>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* Coluna 1 e 2: Configuração da URL e Ações de Sincronização */}
+            {/* Coluna 1 e 2: Backup JSON, Restauração para Neon e Migração do Sheets */}
             <div className="lg:col-span-2 space-y-6">
-              {/* Card de Configuração da URL */}
+              {/* Card: Backup & Restauração JSON diretamente no Neon */}
+              <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+                <div>
+                  <h3 className="font-bold text-slate-800 text-base flex items-center gap-2">
+                    <Database className="w-5 h-5 text-emerald-600" />
+                    Backup e Restauração JSON (PostgreSQL Neon)
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Exporte uma cópia completa das 7 tabelas do Neon ou restaure um arquivo de Backup JSON existente sem duplicar registros.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col justify-between gap-3">
+                    <div>
+                      <span className="font-bold text-slate-800 text-sm block">Exportar Backup JSON</span>
+                      <span className="text-xs text-slate-600 block mt-0.5">
+                        Baixa todas as {contagens.disciplinas} disciplinas, {contagens.turmas} turmas, {contagens.alunos} alunos e registros do Neon.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleBaixarBackup}
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-slate-700 bg-white hover:bg-slate-100 rounded-lg transition cursor-pointer border border-slate-300 shadow-sm"
+                    >
+                      <Download className="w-4 h-4 text-slate-600" />
+                      Baixar Backup JSON
+                    </button>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 flex flex-col justify-between gap-3">
+                    <div>
+                      <span className="font-bold text-slate-800 text-sm block">Restaurar Backup JSON</span>
+                      <span className="text-xs text-slate-600 block mt-0.5">
+                        Importa um arquivo `.json` diretamente para o Neon usando upsert seguro (`ON CONFLICT`).
+                      </span>
+                    </div>
+                    <div>
+                      <input
+                        type="file"
+                        ref={fileInputBackupRef}
+                        onChange={handleRestaurarBackupJson}
+                        accept=".json,application/json"
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => fileInputBackupRef.current?.click()}
+                        disabled={restaurandoBackup}
+                        className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg shadow-sm transition cursor-pointer disabled:opacity-50"
+                      >
+                        {restaurandoBackup ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+                        {restaurandoBackup ? "Restaurando no Neon..." : "Restaurar Arquivo JSON"}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Card: Importar da Planilha Google para o Neon */}
+              <div className="bg-white p-6 rounded-2xl border border-sky-200 shadow-sm space-y-4">
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <h3 className="font-bold text-slate-800 text-base flex items-center gap-2">
+                      <CloudDownload className="w-5 h-5 text-sky-600" />
+                      Migrar / Importar da Planilha Google para o Neon
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Se você ainda utiliza a Planilha Google configurada em <code className="font-mono text-[11px]">GOOGLE_SCRIPT_URL</code>, importe todos os dados atuais diretamente para o PostgreSQL Neon em um clique.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl bg-sky-50/70 border border-sky-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                  <div>
+                    <span className="font-bold text-slate-800 text-sm block">Importação Automática (1 Clique)</span>
+                    <span className="text-xs text-slate-600 block mt-0.5">
+                      {scriptUrl
+                        ? "Planilha Google detectada. Clique ao lado para copiar os dados atuais para o Neon sem duplicar registros."
+                        : "Informe e salve a URL do Apps Script abaixo para habilitar a importação da Planilha Google."}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleImportarDiretoDoSheets}
+                      disabled={importandoSheetsDireto || !scriptUrl}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 rounded-lg shadow-sm hover:shadow transition cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    >
+                      {importandoSheetsDireto ? <RefreshCw className="w-4 h-4 animate-spin" /> : <CloudDownload className="w-4 h-4" />}
+                      {importandoSheetsDireto ? "Importando..." : "Importar Sheets -> Neon"}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleAbrirModalCarregar}
+                      disabled={carregandoModelos || importandoPlanilha || !scriptUrl}
+                      className="inline-flex items-center gap-2 px-3.5 py-2.5 text-xs font-semibold text-sky-800 bg-white hover:bg-sky-100 border border-sky-300 rounded-lg transition cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    >
+                      {carregandoModelos ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Layers className="w-4 h-4" />}
+                      Escolher Modelo
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Card de Configuração da URL do Google Apps Script (Legado / Exportação) */}
               <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-5">
                 <div>
                   <h3 className="font-bold text-slate-800 text-base flex items-center gap-2">
                     <Cloud className="w-5 h-5 text-emerald-600" />
-                    Configuração da URL da Planilha Google (Apps Script Web App)
+                    URL da Planilha Google (Opcional — Migração e Exportação)
                   </h3>
                   <p className="text-xs text-slate-500 mt-1">
-                    Informe a URL gerada na implantação do aplicativo Web no Google Apps Script vinculado à sua planilha.
+                    Utilizada apenas para importar dados antigos do Google Sheets para o Neon ou exportar cópias para a planilha.
                   </p>
                 </div>
 
@@ -1740,106 +1922,41 @@ export default function ConfiguracoesPage() {
                       disabled={salvandoUrlPlanilha}
                       className="text-xs text-slate-500 hover:text-slate-800 transition cursor-pointer"
                     >
-                      Limpar URL (Usar Modo Local)
+                      Limpar URL
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => handleSalvarUrlPlanilha()}
-                      disabled={salvandoUrlPlanilha}
-                      className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg shadow-sm hover:shadow transition cursor-pointer disabled:opacity-60"
-                    >
-                      {salvandoUrlPlanilha ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                      Salvar URL da Planilha
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleBaixarExcel}
+                        disabled={baixandoExcel || statusPlanilha !== "conectado"}
+                        className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition cursor-pointer border border-emerald-200 disabled:opacity-50"
+                      >
+                        {baixandoExcel ? <RefreshCw className="w-4 h-4 animate-spin" /> : <FileSpreadsheet className="w-4 h-4" />}
+                        Excel (.xlsx)
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleSincronizarBancoComPlanilha}
+                        disabled={sincronizandoBanco || !scriptUrl}
+                        className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition cursor-pointer border border-slate-200 disabled:opacity-50"
+                      >
+                        {sincronizandoBanco ? <RefreshCw className="w-4 h-4 animate-spin" /> : <FileSpreadsheet className="w-4 h-4" />}
+                        Exportar Neon -&gt; Sheets
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleSalvarUrlPlanilha()}
+                        disabled={salvandoUrlPlanilha}
+                        className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg shadow-sm hover:shadow transition cursor-pointer disabled:opacity-60"
+                      >
+                        {salvandoUrlPlanilha ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                        Salvar URL
+                      </button>
+                    </div>
                   </div>
-                </div>
-              </div>
-
-              {/* Card de Sincronização / Salvar Banco de Dados */}
-              <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
-                <div>
-                  <h3 className="font-bold text-slate-800 text-base flex items-center gap-2">
-                    <Database className="w-5 h-5 text-emerald-600" />
-                    Salvar Banco de Dados na Planilha Google (Exportar)
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Grave os dados atuais cadastrados no sistema (disciplinas, turmas, alunos, professores, conselhos e registros) diretamente na sua planilha Google Drive.
-                  </p>
-                </div>
-
-                <div className="p-4 rounded-xl bg-emerald-50/60 border border-emerald-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                  <div>
-                    <span className="font-bold text-slate-800 text-sm block">Sincronização Completa com o Google Planilhas</span>
-                    <span className="text-xs text-slate-600 block mt-0.5">
-                      Envia as <strong>{contagens.disciplinas}</strong> disciplinas, <strong>{contagens.turmas}</strong> turmas, <strong>{contagens.alunos}</strong> alunos e <strong>{contagens.professores}</strong> professores para a planilha.
-                    </span>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={handleSincronizarBancoComPlanilha}
-                    disabled={sincronizandoBanco || !scriptUrl}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg shadow-sm hover:shadow transition cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                  >
-                    {sincronizandoBanco ? <RefreshCw className="w-4 h-4 animate-spin" /> : <FileSpreadsheet className="w-4 h-4" />}
-                    Salvar na Planilha Google
-                  </button>
-                </div>
-
-                <div className="flex flex-wrap justify-end gap-3 pt-2">
-                  <button
-                    type="button"
-                    onClick={handleBaixarExcel}
-                    disabled={baixandoExcel || statusPlanilha !== "conectado"}
-                    className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition cursor-pointer border border-emerald-600 shadow-sm disabled:opacity-50"
-                  >
-                    {baixandoExcel ? <RefreshCw className="w-4 h-4 animate-spin" /> : <FileSpreadsheet className="w-4 h-4" />}
-                    Baixar Planilha como Excel (.xlsx)
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleBaixarBackup}
-                    className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition cursor-pointer border border-slate-200"
-                  >
-                    <Download className="w-4 h-4 text-slate-500" />
-                    Baixar Cópia do Banco de Dados (Backup JSON)
-                  </button>
-                </div>
-              </div>
-
-              {/* Card SEPARADO: Carregar / Importar Dados da Planilha Google */}
-              <div className="bg-white p-6 rounded-2xl border border-sky-200 shadow-sm space-y-4">
-                <div className="flex items-start justify-between gap-4">
-                  <div>
-                    <h3 className="font-bold text-slate-800 text-base flex items-center gap-2">
-                      <CloudDownload className="w-5 h-5 text-sky-600" />
-                      Carregar Dados da Planilha Google (Importar da Nuvem)
-                    </h3>
-                    <p className="text-xs text-slate-500 mt-1">
-                      Importe dados armazenados na planilha Google Drive para o sistema. Você poderá escolher a versão ou modelo antes de confirmar a substituição.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="p-4 rounded-xl bg-sky-50/70 border border-sky-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                  <div>
-                    <span className="font-bold text-slate-800 text-sm block">Restaurar Dados a partir da Planilha Conectada</span>
-                    <span className="text-xs text-slate-600 block mt-0.5">
-                      Permite consultar as abas e modelos disponíveis no Google Sheets e carregá-los com segurança para a aplicação.
-                    </span>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={handleAbrirModalCarregar}
-                    disabled={carregandoModelos || importandoPlanilha || !scriptUrl}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 rounded-lg shadow-sm hover:shadow transition cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                  >
-                    {carregandoModelos ? <RefreshCw className="w-4 h-4 animate-spin" /> : <CloudDownload className="w-4 h-4" />}
-                    Carregar da Planilha Google
-                  </button>
                 </div>
               </div>
             </div>

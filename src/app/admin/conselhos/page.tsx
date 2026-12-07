@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { fetchApi, formatarData } from "@/lib/api";
-import { Conselho, Turma } from "@/types";
+import { Conselho, StatusConselho, Turma } from "@/types";
 import { Calendar, Plus, Trash2, Edit2, Check, AlertCircle, Printer, CheckSquare, Clock } from "lucide-react";
 
 export default function ConselhosPage() {
@@ -18,7 +18,7 @@ export default function ConselhosPage() {
     trimestre: string;
     turma_id: string;
     data_reuniao: string;
-    status: "ABERTO" | "CONCLUIDO" | "ARQUIVADO";
+    status: StatusConselho;
   }>({
     titulo: "",
     ano: 2026,
@@ -222,6 +222,7 @@ export default function ConselhosPage() {
               >
                 <option value="ABERTO">ABERTO (Preenchimento Liberado)</option>
                 <option value="CONCLUIDO">CONCLUÍDO (Fechado para Edição)</option>
+                <option value="FECHADO">FECHADO (Bloqueado para Edição)</option>
                 <option value="ARQUIVADO">ARQUIVADO</option>
               </select>
             </div>

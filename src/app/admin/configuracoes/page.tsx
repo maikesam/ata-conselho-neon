@@ -134,9 +134,6 @@ export default function ConfiguracoesPage() {
     setLogoDireita(currentConfig.logoDireitaUrl || "");
     setCorPrimaria(currentConfig.corPrimaria || "#BE123C");
     setCorPrimariaEscura(currentConfig.corPrimariaEscura || "#4C0519");
-    if (currentConfig.googleScriptUrl && !scriptUrl) {
-      setScriptUrl(currentConfig.googleScriptUrl);
-    }
   }, [currentConfig]);
 
   const carregarUsuarios = async () => {
@@ -439,7 +436,6 @@ export default function ConfiguracoesPage() {
         setScriptUrl(urlParaSalvar);
         setExportUrlGoogle("");
         setLatenciaPlanilha(null);
-        saveStoredSettings({ ...currentConfig, googleScriptUrl: urlParaSalvar });
         setAlerta({ tipo: "ok", texto: res.message || "URL da planilha salva com sucesso!" });
         if (urlParaSalvar) {
           await handleTestarConexao(urlParaSalvar);

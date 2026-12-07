@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { getStoredUser } from "@/lib/auth";
+import { getStoredUser, setStoredUser, clearStoredUser } from "@/lib/auth";
+import { fetchApi } from "@/lib/api";
 import Navbar from "@/components/Navbar";
 
 export default function ProfessorLayout({ children }: { children: React.ReactNode }) {
@@ -10,12 +11,27 @@ export default function ProfessorLayout({ children }: { children: React.ReactNod
   const [authorized, setAuthorized] = useState(false);
 
   useEffect(() => {
-    const user = getStoredUser();
-    if (!user) {
+    let active = true;
+    const localUser = getStoredUser();
+    if (!localUser) {
       router.replace("/login");
-    } else {
-      setAuthorized(true);
+      return;
     }
+
+    fetchApi("GET_SESSION").then((res) => {
+      if (!active) return;
+      if (!res.success || !res.user) {
+        clearStoredUser();
+        router.replace("/login");
+        return;
+      }
+      setStoredUser(res.user);
+      setAuthorized(true);
+    });
+
+    return () => {
+      active = false;
+    };
   }, [router]);
 
   if (!authorized) {

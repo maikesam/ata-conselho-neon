@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
 import { getStoredUser, clearStoredUser } from "@/lib/auth";
+import { fetchApi } from "@/lib/api";
 import { useSettings } from "@/lib/settings";
 import { Usuario } from "@/types";
 import { 
@@ -34,7 +35,8 @@ export default function Navbar() {
     }
   }, [router]);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    await fetchApi("LOGOUT");
     clearStoredUser();
     router.replace("/login");
   };

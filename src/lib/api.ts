@@ -1,18 +1,42 @@
 import { ApiResponse } from "@/types";
+import { clearStoredUser } from "@/lib/auth";
 
 export async function fetchApi<T = any>(action: string, payload: Record<string, any> = {}): Promise<ApiResponse<T>> {
   try {
     const res = await fetch("/api/sheets", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
       body: JSON.stringify({ action, ...payload }),
     });
 
-    if (!res.ok) {
-      throw new Error(`Erro na requisição: ${res.statusText}`);
+    const data = await res.json().catch(() => null);
+
+    if (res.status === 401 || data?.unauthorized) {
+      if (action !== "LOGIN" && typeof window !== "undefined") {
+        clearStoredUser();
+        if (window.location.pathname !== "/login") {
+          window.location.href = "/login";
+        }
+      }
+      return (
+        data || {
+          success: false,
+          message: "Sessão expirada ou não autenticada. Faça login novamente.",
+        }
+      );
     }
 
-    return await res.json();
+    if (!res.ok) {
+      return (
+        data || {
+          success: false,
+          message: `Erro na requisição (${res.status}).`,
+        }
+      );
+    }
+
+    return data;
   } catch (error: any) {
     console.error(`Erro ao chamar ação ${action}:`, error);
     return {

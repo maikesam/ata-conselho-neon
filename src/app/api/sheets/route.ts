@@ -12,7 +12,9 @@ import {
   getDefaultDisciplinas,
   getFullBackup,
   getInitialData,
+  getInitialDataForProfessor,
   getTeacherAta,
+  hasProfessorPermission,
   importDatasetToNeon,
   loginUsuario,
   resetPassword,
@@ -27,8 +29,50 @@ import {
   setDefaultDisciplinas,
   toggleUsuarioAtivo,
 } from "@/lib/ata-db";
+import {
+  clearSessionCookie,
+  getVerifiedSession,
+  setSessionCookie,
+} from "@/lib/session";
 
 let dynamicScriptUrl = process.env.GOOGLE_SCRIPT_URL || "";
+
+const ADMIN_ONLY_ACTIONS = new Set([
+  "GET_SHEETS_CONFIG",
+  "GET_CODE_GS",
+  "SAVE_SHEETS_URL",
+  "TEST_SHEETS_CONNECTION",
+  "GET_EXPORT_URL",
+  "GET_SHEETS_MODELS",
+  "SETUP_SHEETS",
+  "SAVE_DISCIPLINA",
+  "DELETE_DISCIPLINA",
+  "SET_DEFAULT_DISCIPLINAS",
+  "GET_DEFAULT_DISCIPLINAS",
+  "SAVE_TURMA",
+  "DELETE_TURMA",
+  "IMPORT_ALUNOS",
+  "SAVE_ALUNO",
+  "DELETE_ALUNO",
+  "SAVE_PROFESSOR",
+  "SAVE_USUARIO",
+  "TOGGLE_USUARIO_ATIVO",
+  "TOGGLE_PROFESSOR_ATIVO",
+  "DELETE_PROFESSOR",
+  "DELETE_USUARIO",
+  "SAVE_CONSELHO",
+  "DELETE_CONSELHO",
+  "SAVE_PERMISSOES",
+  "GET_CONSOLIDATED_ATA",
+  "GET_FULL_BACKUP",
+  "RESTORE_BACKUP",
+  "IMPORT_FROM_SHEETS",
+  "LOAD_DATABASE_FROM_SHEETS",
+  "LOAD_DATABASE",
+  "SYNC_DATABASE_TO_SHEETS",
+  "SYNC_DATABASE",
+  "RESET_SYSTEM",
+]);
 
 function isValidScriptUrl(url: string): boolean {
   const clean = String(url || "").trim();
@@ -143,7 +187,7 @@ async function callGoogleAppsScript(
       ok: false,
       message: isAbort
         ? `Tempo limite excedido (${Math.round(timeoutMs / 1000)}s) ao comunicar com o Google Apps Script. Tente novamente em alguns instantes.`
-        : `Falha de comunicação com o Google Apps Script: ${err?.message || "Erro de rede"}.`,
+        : "Falha de comunicação com o serviço do Google Apps Script.",
     };
   } finally {
     clearTimeout(timeoutId);
@@ -153,12 +197,82 @@ async function callGoogleAppsScript(
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { action } = body;
+    const action = String(body?.action || "").trim();
     const activeUrl = String(dynamicScriptUrl || process.env.GOOGLE_SCRIPT_URL || "").trim();
+
+    if (!action) {
+      return NextResponse.json(
+        { success: false, message: "Ação não informada." },
+        { status: 400 }
+      );
+    }
+
+    // =========================================================================
+    // AÇÕES PÚBLICAS (PING, LOGIN, LOGOUT)
+    // =========================================================================
+    if (action === "PING") {
+      const sql = getDb();
+      await sql`SELECT 1 AS ok`;
+      return NextResponse.json({
+        success: true,
+        message: "Serviço operacional.",
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    if (action === "LOGOUT") {
+      const res = NextResponse.json({ success: true, message: "Sessão encerrada." });
+      clearSessionCookie(res);
+      return res;
+    }
+
+    if (action === "LOGIN") {
+      const result = await loginUsuario(body.email, body.senha);
+      if (!result.success || !result.user) {
+        return NextResponse.json(result, { status: 401 });
+      }
+      const res = NextResponse.json(result);
+      setSessionCookie(res, result.user);
+      return res;
+    }
+
+    // =========================================================================
+    // VERIFICAÇÃO OBRIGATÓRIA DE SESSÃO AUTENTICADA NO SERVIDOR
+    // =========================================================================
+    const session = await getVerifiedSession(req);
+    if (!session) {
+      const res = NextResponse.json(
+        {
+          success: false,
+          unauthorized: true,
+          message: "Sessão expirada ou não autenticada. Faça login novamente.",
+        },
+        { status: 401 }
+      );
+      clearSessionCookie(res);
+      return res;
+    }
+
+    if (action === "GET_SESSION") {
+      return NextResponse.json({ success: true, user: session });
+    }
+
+    // =========================================================================
+    // CONTROLE DE ACESSO POR PERFIL (ADMIN vs PROFESSOR)
+    // =========================================================================
+    if (ADMIN_ONLY_ACTIONS.has(action) && session.perfil !== "ADMIN") {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Acesso negado. Esta operação é restrita à Coordenação Pedagógica (ADMIN).",
+        },
+        { status: 403 }
+      );
+    }
 
     switch (action) {
       // =========================================================================
-      // 1. CONFIGURAÇÃO E CONECTIVIDADE (NEON POSTGRESQL + GOOGLE SHEETS LEGACY)
+      // 1. CONFIGURAÇÃO E CONECTIVIDADE (ADMIN)
       // =========================================================================
       case "GET_SHEETS_CONFIG": {
         const isConfigured = isValidScriptUrl(activeUrl);
@@ -198,7 +312,7 @@ export async function POST(req: NextRequest) {
           success: true,
           message: cleanUrl
             ? "URL da Planilha Google salva para importação/exportação!"
-            : "URL da Planilha Google removida. O sistema continua operando normalmente com o Neon PostgreSQL.",
+            : "URL da Planilha Google removida. O sistema continua operando normalmente com o banco de dados.",
           scriptUrl: cleanUrl,
         });
       }
@@ -284,17 +398,6 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      case "PING": {
-        const sql = getDb();
-        await sql`SELECT 1 AS ok`;
-        return NextResponse.json({
-          success: true,
-          message: "Conexão ativa com o PostgreSQL (Neon).",
-          timestamp: new Date().toISOString(),
-          mode: "NEON_POSTGRES",
-        });
-      }
-
       case "SETUP_SHEETS": {
         await getInitialData();
         return NextResponse.json({
@@ -304,20 +407,19 @@ export async function POST(req: NextRequest) {
       }
 
       // =========================================================================
-      // 2. AUTENTICAÇÃO E DADOS INICIAIS
+      // 2. DADOS INICIAIS (ESCOPO SEPARADO POR PERFIL)
       // =========================================================================
-      case "LOGIN": {
-        const res = await loginUsuario(body.email, body.senha);
-        return NextResponse.json(res);
-      }
-
       case "GET_INITIAL_DATA": {
-        const data = await getInitialData();
+        if (session.perfil === "ADMIN") {
+          const data = await getInitialData();
+          return NextResponse.json({ success: true, data });
+        }
+        const data = await getInitialDataForProfessor(session.id);
         return NextResponse.json({ success: true, data });
       }
 
       // =========================================================================
-      // 3. CRUD DISCIPLINAS
+      // 3. CRUD DISCIPLINAS (ADMIN)
       // =========================================================================
       case "SAVE_DISCIPLINA": {
         const res = await saveDisciplina(body.data || {});
@@ -350,7 +452,7 @@ export async function POST(req: NextRequest) {
       }
 
       // =========================================================================
-      // 4. CRUD TURMAS E ALUNOS
+      // 4. CRUD TURMAS E ALUNOS (ADMIN)
       // =========================================================================
       case "SAVE_TURMA": {
         const res = await saveTurma(body.turma || {}, body.alunos);
@@ -415,8 +517,23 @@ export async function POST(req: NextRequest) {
       }
 
       case "RESET_PASSWORD": {
+        const targetId = String(body.usuarioId || "").trim();
+        if (session.perfil !== "ADMIN") {
+          if (targetId !== session.id) {
+            return NextResponse.json(
+              { success: false, message: "Você só tem permissão para alterar a própria senha." },
+              { status: 403 }
+            );
+          }
+          if (!body.senhaAtual || String(body.senhaAtual).trim() === "") {
+            return NextResponse.json(
+              { success: false, message: "Informe sua senha atual para alterá-la." },
+              { status: 400 }
+            );
+          }
+        }
         const res = await resetPassword(
-          String(body.usuarioId || ""),
+          targetId,
           String(body.novaSenha || ""),
           body.senhaAtual
         );
@@ -424,7 +541,7 @@ export async function POST(req: NextRequest) {
       }
 
       // =========================================================================
-      // 6. CRUD CONSELHOS E PERMISSÕES
+      // 6. CRUD CONSELHOS E PERMISSÕES (ADMIN)
       // =========================================================================
       case "SAVE_CONSELHO": {
         const res = await saveConselho(body.data || {});
@@ -449,18 +566,48 @@ export async function POST(req: NextRequest) {
       // 7. LANÇAMENTO E CONSOLIDAÇÃO DA ATA
       // =========================================================================
       case "GET_TEACHER_ATA": {
-        const res = await getTeacherAta(
-          String(body.conselhoId || ""),
-          String(body.disciplinaId || "")
-        );
+        const conselhoId = String(body.conselhoId || "").trim();
+        const disciplinaId = String(body.disciplinaId || "").trim();
+
+        if (session.perfil !== "ADMIN") {
+          const permitido = await hasProfessorPermission(session.id, conselhoId, disciplinaId);
+          if (!permitido) {
+            return NextResponse.json(
+              {
+                success: false,
+                message: "Você não possui permissão ativa para acessar esta turma/disciplina.",
+              },
+              { status: 403 }
+            );
+          }
+        }
+
+        const res = await getTeacherAta(conselhoId, disciplinaId);
         return NextResponse.json(res);
       }
 
       case "SAVE_ATA_ENTRIES": {
+        const conselhoId = String(body.conselhoId || "").trim();
+        const disciplinaId = String(body.disciplinaId || "").trim();
+
+        if (session.perfil !== "ADMIN") {
+          const permitido = await hasProfessorPermission(session.id, conselhoId, disciplinaId);
+          if (!permitido) {
+            return NextResponse.json(
+              {
+                success: false,
+                message: "Você não possui permissão ativa para salvar apontamentos nesta turma/disciplina.",
+              },
+              { status: 403 }
+            );
+          }
+        }
+
+        // Usa estritamente session.id do usuário autenticado no servidor
         const res = await saveAtaEntries(
-          String(body.conselhoId || ""),
-          String(body.disciplinaId || ""),
-          String(body.usuarioId || ""),
+          conselhoId,
+          disciplinaId,
+          session.id,
           body.registros || []
         );
         return NextResponse.json(res);
@@ -475,7 +622,7 @@ export async function POST(req: NextRequest) {
       }
 
       // =========================================================================
-      // 8. BACKUP JSON, RESTAURAÇÃO E MIGRAÇÃO DO GOOGLE SHEETS PARA NEON
+      // 8. BACKUP JSON, RESTAURAÇÃO E MIGRAÇÃO DO GOOGLE SHEETS PARA NEON (ADMIN)
       // =========================================================================
       case "GET_FULL_BACKUP": {
         const backupData = await getFullBackup();
@@ -601,18 +748,20 @@ export async function POST(req: NextRequest) {
       }
 
       default:
-        return NextResponse.json({
-          success: false,
-          message: "Ação desconhecida: " + action,
-        });
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Ação não reconhecida.",
+          },
+          { status: 400 }
+        );
     }
-  } catch (error: any) {
-    console.error("Erro na API /api/sheets:", error);
+  } catch (error) {
+    console.error("Erro interno na API /api/sheets:", error);
     return NextResponse.json(
       {
         success: false,
-        message: error?.message || "Erro interno no servidor",
-        error: error?.message || "Erro interno",
+        message: "Erro interno ao processar a solicitação. Tente novamente.",
       },
       { status: 500 }
     );

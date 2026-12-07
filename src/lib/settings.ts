@@ -68,7 +68,6 @@ export const CONFIG_PADRAO: AppConfig = {
   subtituloEscola: "SECRETARIA DE ESTADO DE EDUCAÇÃO",
   logoEsquerdaUrl: "",
   logoDireitaUrl: "",
-  googleScriptUrl: "",
 };
 
 /**
@@ -117,7 +116,9 @@ export function getStoredSettings(): AppConfig {
       applyThemeToCss(CONFIG_PADRAO);
       return CONFIG_PADRAO;
     }
-    const parsed = { ...CONFIG_PADRAO, ...JSON.parse(data) };
+    const rawParsed = JSON.parse(data);
+    delete rawParsed.googleScriptUrl;
+    const parsed = { ...CONFIG_PADRAO, ...rawParsed };
     
     // Se o usuário ainda tinha o antigo padrão azul (#0284c7) no localStorage, migra para o novo padrão oficial
     if (
@@ -139,9 +140,18 @@ export function getStoredSettings(): AppConfig {
 
 export function saveStoredSettings(config: AppConfig): void {
   if (typeof window === "undefined") return;
-  applyThemeToCss(config);
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(config));
-  window.dispatchEvent(new CustomEvent("app-settings-changed", { detail: config }));
+  const sanitized: AppConfig = {
+    corPrimaria: config.corPrimaria,
+    corPrimariaEscura: config.corPrimariaEscura,
+    temaNome: config.temaNome,
+    nomeEscola: config.nomeEscola,
+    subtituloEscola: config.subtituloEscola,
+    logoEsquerdaUrl: config.logoEsquerdaUrl,
+    logoDireitaUrl: config.logoDireitaUrl,
+  };
+  applyThemeToCss(sanitized);
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(sanitized));
+  window.dispatchEvent(new CustomEvent("app-settings-changed", { detail: sanitized }));
 }
 
 export function useSettings(): AppConfig {

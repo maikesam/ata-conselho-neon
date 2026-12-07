@@ -1,6 +1,10 @@
 import { neon, NeonQueryFunction } from "@neondatabase/serverless";
 import crypto from "crypto";
 
+if (typeof window !== "undefined") {
+  throw new Error("src/lib/db.ts só pode ser executado no servidor.");
+}
+
 let cachedSql: NeonQueryFunction<false, false> | null = null;
 let schemaEnsured = false;
 let schemaPromise: Promise<void> | null = null;

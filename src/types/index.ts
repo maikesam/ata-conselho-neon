@@ -101,7 +101,6 @@ export interface AppConfig {
   subtituloEscola: string;
   logoEsquerdaUrl?: string; // Base64 data URL ou link HTTPS
   logoDireitaUrl?: string;  // Base64 data URL ou link HTTPS
-  googleScriptUrl?: string; // URL do Web App do Google Apps Script
 }
 
 export interface BackupData {

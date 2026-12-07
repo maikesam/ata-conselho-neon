@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import {
   Aluno,
   Conselho,
@@ -15,6 +16,10 @@ import {
   hashPassword,
   isSha256Hex,
 } from "@/lib/db";
+
+if (typeof window !== "undefined") {
+  throw new Error("src/lib/ata-db.ts só pode ser executado no servidor.");
+}
 
 function toBoolean(val: unknown, fallback = false): boolean {
   if (typeof val === "boolean") return val;
@@ -153,6 +158,100 @@ export async function loginUsuario(email: string, senha: string) {
   }
 
   return { success: true, user: mapUsuarioRow(user) };
+}
+
+export async function getUsuarioById(id: string): Promise<Usuario | null> {
+  await ensureSchema();
+  const sql = getDb();
+  const rows = await sql`
+    SELECT id, nome, email, perfil, ativo
+    FROM usuarios
+    WHERE id = ${id}
+    LIMIT 1
+  `;
+  if (rows.length === 0) return null;
+  return mapUsuarioRow(rows[0]);
+}
+
+export async function hasProfessorPermission(
+  usuarioId: string,
+  conselhoId: string,
+  disciplinaId: string
+): Promise<boolean> {
+  await ensureSchema();
+  const sql = getDb();
+  const rows = await sql`
+    SELECT 1
+    FROM permissoes
+    WHERE usuario_id = ${usuarioId}
+      AND conselho_id = ${conselhoId}
+      AND disciplina_id = ${disciplinaId}
+      AND liberado = true
+    LIMIT 1
+  `;
+  return rows.length > 0;
+}
+
+export async function getInitialDataForProfessor(usuarioId: string) {
+  await ensureSchema();
+  const sql = getDb();
+
+  const [userRows, permissoesRows] = await Promise.all([
+    sql`SELECT id, nome, email, perfil, ativo FROM usuarios WHERE id = ${usuarioId} LIMIT 1`,
+    sql`
+      SELECT id, usuario_id, turma_id, disciplina_id, conselho_id, liberado
+      FROM permissoes
+      WHERE usuario_id = ${usuarioId} AND liberado = true
+    `,
+  ]);
+
+  const conselhoIds = Array.from(new Set(permissoesRows.map((p) => String(p.conselho_id))));
+  const disciplinaIds = Array.from(new Set(permissoesRows.map((p) => String(p.disciplina_id))));
+
+  const conselhosRows =
+    conselhoIds.length > 0
+      ? await sql`
+          SELECT id, titulo, ano_letivo, trimestre, turma_id, data_conselho, status
+          FROM conselhos
+          WHERE id = ANY(${conselhoIds})
+          ORDER BY ano_letivo DESC, data_conselho DESC, titulo ASC
+        `
+      : [];
+
+  const turmaIds = Array.from(
+    new Set([
+      ...permissoesRows.map((p) => String(p.turma_id)).filter(Boolean),
+      ...conselhosRows.map((c) => String(c.turma_id || "")).filter(Boolean),
+    ])
+  );
+
+  const [turmasRows, disciplinasRows] = await Promise.all([
+    turmaIds.length > 0
+      ? sql`
+          SELECT id, nome, ano_letivo, COALESCE(etapa, turno, '') AS etapa
+          FROM turmas
+          WHERE ativa = true AND id = ANY(${turmaIds})
+          ORDER BY ano_letivo DESC, nome ASC
+        `
+      : Promise.resolve([]),
+    disciplinaIds.length > 0
+      ? sql`
+          SELECT id, nome, sigla, COALESCE(ordem, 0) AS ordem
+          FROM disciplinas
+          WHERE ativa = true AND id = ANY(${disciplinaIds})
+          ORDER BY COALESCE(ordem, 0) ASC, nome ASC
+        `
+      : Promise.resolve([]),
+  ]);
+
+  return {
+    usuarios: userRows.map(mapUsuarioRow),
+    disciplinas: disciplinasRows.map(mapDisciplinaRow),
+    turmas: turmasRows.map(mapTurmaRow),
+    alunos: [],
+    conselhos: conselhosRows.map(mapConselhoRow),
+    permissoes: permissoesRows.map(mapPermissaoRow),
+  };
 }
 
 export async function getInitialData() {
@@ -491,7 +590,10 @@ export async function saveUsuario(
       WHERE id = ${id}
     `;
   } else {
-    const initialPass = rawSenha || "prof1234";
+    const initialPass = rawSenha;
+    if (!initialPass && !(data.senha_hash && isSha256Hex(data.senha_hash))) {
+      return { success: false, message: "Defina uma senha inicial para o novo usuário." };
+    }
     const nextHash = data.senha_hash && isSha256Hex(data.senha_hash)
       ? data.senha_hash
       : isSha256Hex(initialPass)
@@ -1002,7 +1104,8 @@ export async function importDatasetToNeon(incoming: ImportDatasetPayload) {
     if (rawPass) {
       senhaHash = isSha256Hex(rawPass) ? rawPass : hashPassword(rawPass);
     } else if (!senhaHash) {
-      senhaHash = hashPassword(perfil === "ADMIN" ? "admin123" : "escola123");
+      // Gera senha aleatória forte caso o backup não inclua hash/senha para novo usuário
+      senhaHash = hashPassword(crypto.randomBytes(16).toString("hex"));
     }
 
     await sql`

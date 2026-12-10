@@ -18,6 +18,9 @@ import {
   CheckCircle2,
   AlertTriangle,
   Users,
+  ChevronDown,
+  ChevronUp,
+  SlidersHorizontal,
 } from "lucide-react";
 
 type CriterioKey =
@@ -25,6 +28,55 @@ type CriterioKey =
   | "problema_atitude"
   | "irregularidade_frequencia"
   | "media_abaixo_7";
+
+interface CriterioOption {
+  key: CriterioKey;
+  tituloCurto: string;
+  tituloLongo: string;
+  activeClasses: string;
+  inactiveClasses: string;
+  bulkClasses: string;
+  checkBoxBorder: string;
+}
+
+const CRITERIOS_OPCOES: CriterioOption[] = [
+  {
+    key: "dificuldade_aprendizagem",
+    tituloCurto: "Dific. Aprendizagem",
+    tituloLongo: "1. Dificuldades de Aprendizagem",
+    activeClasses: "bg-sky-600 text-white border-sky-700 shadow-sm",
+    inactiveClasses: "bg-sky-50/70 text-sky-950 border-sky-200 hover:bg-sky-100/70",
+    bulkClasses: "bg-sky-50 text-sky-900 border-sky-200 hover:bg-sky-100",
+    checkBoxBorder: "border-sky-300 bg-white",
+  },
+  {
+    key: "problema_atitude",
+    tituloCurto: "Probl. de Atitude",
+    tituloLongo: "2. Problemas de Atitude",
+    activeClasses: "bg-amber-600 text-white border-amber-700 shadow-sm",
+    inactiveClasses: "bg-amber-50/70 text-amber-950 border-amber-200 hover:bg-amber-100/70",
+    bulkClasses: "bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100",
+    checkBoxBorder: "border-amber-300 bg-white",
+  },
+  {
+    key: "irregularidade_frequencia",
+    tituloCurto: "Irreg. Frequência",
+    tituloLongo: "3. Irregularidade na Frequência",
+    activeClasses: "bg-purple-600 text-white border-purple-700 shadow-sm",
+    inactiveClasses: "bg-purple-50/70 text-purple-950 border-purple-200 hover:bg-purple-100/70",
+    bulkClasses: "bg-purple-50 text-purple-900 border-purple-200 hover:bg-purple-100",
+    checkBoxBorder: "border-purple-300 bg-white",
+  },
+  {
+    key: "media_abaixo_7",
+    tituloCurto: "Média < 7,0",
+    tituloLongo: "4. Média Abaixo de 7,0",
+    activeClasses: "bg-red-600 text-white border-red-700 shadow-sm",
+    inactiveClasses: "bg-red-50/70 text-red-950 border-red-200 hover:bg-red-100/70",
+    bulkClasses: "bg-red-50 text-red-900 border-red-200 hover:bg-red-100",
+    checkBoxBorder: "border-red-300 bg-white",
+  },
+];
 
 type MarcacaoAluno = {
   dificuldade_aprendizagem: boolean;
@@ -67,6 +119,7 @@ export default function PreencherAtaPage() {
   const [salvando, setSalvando] = useState(false);
   const [ultimoSalvamento, setUltimoSalvamento] = useState<string | null>(null);
   const [buscaAluno, setBuscaAluno] = useState("");
+  const [acoesMassaAbertas, setAcoesMassaAbertas] = useState(false);
   const [msg, setMsg] = useState<{ tipo: "ok" | "erro"; texto: string } | null>(null);
 
   const [marcacoes, setMarcacoes] = useState<MarcacoesMap>({});
@@ -343,15 +396,15 @@ export default function PreencherAtaPage() {
   const { conselho, turma, disciplina, alunos } = data;
 
   return (
-    <div className="space-y-5">
-      {/* Banner Identitário Compacto + Barra de Ações Fixa no Topo */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm sticky top-16 z-30 overflow-hidden">
+    <div className="space-y-3.5 md:space-y-5 pb-24 md:pb-0">
+      {/* Banner Identitário Compacto + Barra de Ações (Fixa no Topo apenas em Telas Médias/Grandes) */}
+      <div className="bg-white rounded-xl border border-slate-200 shadow-sm md:sticky md:top-16 z-30 overflow-hidden">
         <div
           className="h-1.5 w-full"
           style={{ background: `linear-gradient(90deg, ${config.corPrimariaEscura}, ${config.corPrimaria})` }}
         />
-        <div className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="p-3 md:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 md:gap-4">
+          <div className="flex items-center gap-2.5 md:gap-3 min-w-0">
             <button
               type="button"
               onClick={handleVoltar}
@@ -361,11 +414,11 @@ export default function PreencherAtaPage() {
               <ArrowLeft className="w-4 h-4" />
             </button>
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5 md:gap-2">
                 <h1 className="text-sm sm:text-base font-bold text-slate-900 truncate">
                   {turma?.nome || "Turma"}
                 </h1>
-                <span className="px-2.5 py-0.5 rounded-full bg-rose-50 text-[#BE123C] border border-rose-200 text-[10px] font-bold uppercase">
+                <span className="px-2 md:px-2.5 py-0.5 rounded-full bg-rose-50 text-[#BE123C] border border-rose-200 text-[10px] font-bold uppercase">
                   {disciplina?.sigla || "-"} - {disciplina?.nome || "Disciplina"}
                 </span>
                 {conselhoEncerrado && (
@@ -375,14 +428,14 @@ export default function PreencherAtaPage() {
                   </span>
                 )}
               </div>
-              <p className="text-xs text-slate-500 mt-0.5 truncate">
+              <p className="text-[11px] md:text-xs text-slate-500 mt-0.5 truncate">
                 {conselho?.titulo || "Conselho"} • {alunos.length} estudantes
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between lg:justify-end gap-3">
-            {/* Indicador de Estado de Alterações / Último Salvamento */}
+          <div className="hidden md:flex flex-wrap items-center justify-between lg:justify-end gap-3">
+            {/* Indicador de Estado de Alterações / Último Salvamento (Desktop) */}
             {!bloqueado && (
               <div className="flex items-center gap-2 text-xs">
                 {temAlteracoes ? (
@@ -465,10 +518,10 @@ export default function PreencherAtaPage() {
         </div>
       )}
 
-      {/* Instruções + Barra de Pesquisa + Resumo Rápido */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <p className="text-xs text-slate-600 leading-relaxed">
+      {/* Instruções + Barra de Pesquisa + Resumo Rápido (Compacto no Mobile) */}
+      <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-3 md:p-4 space-y-2.5 md:space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 md:gap-3">
+          <p className="hidden md:block text-xs text-slate-600 leading-relaxed">
             Assinale os alunos em cada um dos 4 critérios na disciplina{" "}
             <strong className="text-slate-900">{disciplina?.sigla || "-"}</strong>.
             {!bloqueado && " Clique em \"Salvar Registros\" ao concluir."}
@@ -481,7 +534,7 @@ export default function PreencherAtaPage() {
               type="text"
               value={buscaAluno}
               onChange={(e) => setBuscaAluno(e.target.value)}
-              placeholder="Pesquisar por nome ou nº..."
+              placeholder="Pesquisar aluno por nome ou nº..."
               className="w-full pl-9 pr-8 py-2 text-xs rounded-lg border border-slate-300 focus:border-[#BE123C] focus:ring-2 focus:ring-rose-100 outline-none transition bg-slate-50 focus:bg-white"
             />
             {buscaAluno && (
@@ -498,34 +551,156 @@ export default function PreencherAtaPage() {
         </div>
 
         {/* Resumo Rápido por Critério */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 text-[11px]">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 font-semibold border border-slate-200">
-              <Users className="w-3.5 h-3.5 text-slate-600" />
-              Com apontamentos: <strong>{resumoContagens.comApontamento}</strong> / {alunos.length}
+        <div className="flex flex-wrap items-center justify-between gap-1.5 md:gap-2 pt-2 md:pt-3 border-t border-slate-100 text-[10px] md:text-[11px]">
+          <div className="flex flex-wrap items-center gap-1.5 md:gap-2">
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 md:px-2.5 md:py-1 rounded-md md:rounded-lg bg-slate-100 text-slate-800 font-semibold border border-slate-200">
+              <Users className="w-3 h-3 md:w-3.5 md:h-3.5 text-slate-600" />
+              Apontados: <strong>{resumoContagens.comApontamento}</strong>/{alunos.length}
             </span>
-            <span className="px-2.5 py-1 rounded-lg bg-sky-50 text-sky-900 border border-sky-200 font-medium">
-              Aprendizagem: <strong>{resumoContagens.dificuldade}</strong>
+            <span className="px-2 py-0.5 md:px-2.5 md:py-1 rounded-md md:rounded-lg bg-sky-50 text-sky-900 border border-sky-200 font-medium">
+              Aprend.: <strong>{resumoContagens.dificuldade}</strong>
             </span>
-            <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-900 border border-amber-200 font-medium">
+            <span className="px-2 py-0.5 md:px-2.5 md:py-1 rounded-md md:rounded-lg bg-amber-50 text-amber-900 border border-amber-200 font-medium">
               Atitude: <strong>{resumoContagens.atitude}</strong>
             </span>
-            <span className="px-2.5 py-1 rounded-lg bg-purple-50 text-purple-900 border border-purple-200 font-medium">
-              Frequência: <strong>{resumoContagens.frequencia}</strong>
+            <span className="px-2 py-0.5 md:px-2.5 md:py-1 rounded-md md:rounded-lg bg-purple-50 text-purple-900 border border-purple-200 font-medium">
+              Freq.: <strong>{resumoContagens.frequencia}</strong>
             </span>
-            <span className="px-2.5 py-1 rounded-lg bg-red-50 text-red-900 border border-red-200 font-medium">
-              Média &lt; 7,0: <strong>{resumoContagens.media}</strong>
+            <span className="px-2 py-0.5 md:px-2.5 md:py-1 rounded-md md:rounded-lg bg-red-50 text-red-900 border border-red-200 font-medium">
+              Média &lt;7: <strong>{resumoContagens.media}</strong>
             </span>
           </div>
 
-          <span className="text-slate-500 font-medium">
+          <span className="hidden sm:inline text-slate-500 font-medium">
             Exibindo <strong>{alunosFiltrados.length}</strong> de {alunos.length} alunos
           </span>
         </div>
+
+        {/* Painel Recolhível de Ações em Massa (Exclusivo Mobile para evitar toques acidentais) */}
+        {!bloqueado && alunosFiltrados.length > 0 && (
+          <div className="md:hidden pt-2 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setAcoesMassaAbertas((prev) => !prev)}
+              aria-expanded={acoesMassaAbertas}
+              className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-[11px] font-semibold text-slate-700 transition cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <SlidersHorizontal className="w-3.5 h-3.5 text-[#BE123C]" />
+                Ações em massa (Marcar/Desmarcar todos)
+              </span>
+              {acoesMassaAbertas ? (
+                <ChevronUp className="w-4 h-4 text-slate-500" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-slate-500" />
+              )}
+            </button>
+
+            {acoesMassaAbertas && (
+              <div className="grid grid-cols-2 gap-2 mt-2">
+                {CRITERIOS_OPCOES.map((crit) => (
+                  <button
+                    key={crit.key}
+                    type="button"
+                    disabled={bloqueado || salvando || alunosFiltrados.length === 0}
+                    onClick={() => handleMarcarTodosColuna(crit.key)}
+                    className={`px-2.5 py-2 rounded-lg border text-[11px] font-bold text-center transition cursor-pointer disabled:opacity-40 ${crit.bulkClasses}`}
+                  >
+                    {crit.tituloCurto}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Tabela de Preenchimento com Cabeçalho Sticky */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+      {/* VISUALIZAÇÃO EM CARTÕES PARA CELULARES (md:hidden) */}
+      <div className="md:hidden space-y-2.5">
+        {alunos.length === 0 ? (
+          <div className="bg-white rounded-xl border border-slate-200 p-6 text-center text-xs text-slate-500">
+            Nenhum aluno encontrado nesta turma.
+          </div>
+        ) : alunosFiltrados.length === 0 ? (
+          <div className="bg-white rounded-xl border border-slate-200 p-6 text-center text-xs text-slate-500">
+            Nenhum aluno corresponde à pesquisa &quot;{buscaAluno}&quot;.
+          </div>
+        ) : (
+          alunosFiltrados.map((aluno) => {
+            const m = marcacoes[aluno.id] || EMPTY_MARCACAO;
+            const qtdMarcados = [
+              m.dificuldade_aprendizagem,
+              m.problema_atitude,
+              m.irregularidade_frequencia,
+              m.media_abaixo_7,
+            ].filter(Boolean).length;
+
+            return (
+              <div
+                key={aluno.id}
+                className={`rounded-xl border shadow-sm p-3 transition-colors ${
+                  qtdMarcados > 0
+                    ? "bg-rose-50/40 border-rose-200"
+                    : "bg-white border-slate-200"
+                }`}
+              >
+                {/* Cabeçalho do Cartão: Número de Chamada e Nome Completo */}
+                <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-100">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-7 h-7 rounded-lg bg-[#4C0519]/10 text-[#4C0519] font-extrabold text-xs flex items-center justify-center flex-shrink-0">
+                      {aluno.numero_chamada}
+                    </span>
+                    <h3 className="text-xs font-bold text-slate-900 leading-snug break-words">
+                      {aluno.nome_completo}
+                    </h3>
+                  </div>
+
+                  {qtdMarcados > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-rose-100 text-[#BE123C] text-[10px] font-bold flex-shrink-0">
+                      {qtdMarcados} {qtdMarcados === 1 ? "item" : "itens"}
+                    </span>
+                  )}
+                </div>
+
+                {/* Grade 2x2 de Critérios */}
+                <div className="grid grid-cols-2 gap-2 mt-2.5">
+                  {CRITERIOS_OPCOES.map((crit) => {
+                    const ativo = m[crit.key];
+                    return (
+                      <button
+                        key={crit.key}
+                        type="button"
+                        onClick={() => handleToggle(aluno.id, crit.key)}
+                        disabled={bloqueado || salvando}
+                        aria-pressed={ativo}
+                        className={`min-h-[46px] px-2.5 py-2 rounded-lg border text-left flex items-center justify-between gap-2 transition select-none active:scale-[0.98] ${
+                          ativo ? crit.activeClasses : crit.inactiveClasses
+                        } ${bloqueado ? "opacity-70 cursor-not-allowed" : "cursor-pointer"}`}
+                      >
+                        <span className="text-[11px] font-bold leading-tight">
+                          {crit.tituloCurto}
+                        </span>
+                        <span
+                          className={`w-5 h-5 rounded flex items-center justify-center flex-shrink-0 ${
+                            ativo
+                              ? "bg-white/25 text-white"
+                              : `border-2 ${crit.checkBoxBorder}`
+                          }`}
+                        >
+                          {ativo && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* TABELA MATRICIAL PARA TELAS MÉDIAS E GRANDES (hidden md:block) */}
+      <div className="hidden md:block bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="max-h-[65vh] overflow-auto">
           <table className="w-full text-xs text-left border-collapse">
             <thead className="sticky top-0 z-20 bg-slate-100 text-slate-800 font-bold uppercase text-[10px] shadow-[inset_0_-1px_0_0_#cbd5e1]">
@@ -751,6 +926,55 @@ export default function PreencherAtaPage() {
               <>
                 <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
                 <span>A guardar...</span>
+              </>
+            ) : (
+              <>
+                <Save className="w-4 h-4" />
+                <span>Salvar Registros</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* BARRA FIXA DISCRETA NO RODAPÉ DO MOBILE PARA ACESSO COM O POLEGAR */}
+      <div className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-[0_-4px_16px_rgba(15,23,42,0.08)] px-3 py-2.5">
+        <div className="flex items-center justify-between gap-2.5 max-w-lg mx-auto">
+          <div className="min-w-0 text-[11px]">
+            {bloqueado ? (
+              <span className="inline-flex items-center gap-1.5 text-amber-800 font-semibold truncate">
+                <Lock className="w-3.5 h-3.5 flex-shrink-0" />
+                Somente leitura
+              </span>
+            ) : temAlteracoes ? (
+              <span className="inline-flex items-center gap-1.5 text-amber-800 font-bold truncate">
+                <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse flex-shrink-0" />
+                Alterações pendentes
+              </span>
+            ) : ultimoSalvamento ? (
+              <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold truncate">
+                <CheckCircle2 className="w-3.5 h-3.5 flex-shrink-0" />
+                Salvo às {ultimoSalvamento}
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 text-slate-600 font-medium truncate">
+                <Clock className="w-3.5 h-3.5 flex-shrink-0" />
+                Sem pendências
+              </span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={handleSalvar}
+            disabled={salvando || bloqueado}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-bold text-white rounded-xl shadow-sm active:scale-[0.98] transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer select-none flex-shrink-0"
+            style={{ backgroundColor: config.corPrimaria }}
+          >
+            {salvando ? (
+              <>
+                <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                <span>Salvando...</span>
               </>
             ) : (
               <>

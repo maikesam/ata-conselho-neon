@@ -6,6 +6,7 @@ import { useRouter, usePathname } from "next/navigation";
 import { getStoredUser, clearStoredUser } from "@/lib/auth";
 import { fetchApi } from "@/lib/api";
 import { useSettings } from "@/lib/settings";
+import ErrorMonitorModal from "@/components/ErrorMonitorModal";
 import { Usuario } from "@/types";
 import { 
   GraduationCap, 
@@ -117,8 +118,9 @@ export default function Navbar() {
             )}
           </nav>
 
-          {/* Usuário e Logout */}
-          <div className="flex items-center gap-3">
+          {/* Usuário, Reportar Bug e Logout */}
+          <div className="flex items-center gap-2 sm:gap-3">
+            <ErrorMonitorModal user={user} />
             <div className="text-right hidden sm:block">
               <span className="text-xs font-semibold block text-white leading-tight">{user.nome}</span>
               <span className="text-[10px] inline-block uppercase px-1.5 py-0.5 rounded bg-white/20 text-white font-bold border border-white/25">

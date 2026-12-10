@@ -137,3 +137,25 @@ export interface ApiResponse<T = any> {
   hasDatabase?: boolean;
   mode?: string;
 }
+
+export type OrigemLogErro =
+  | 'FRONTEND_ERROR'
+  | 'PROMISE_REJECTION'
+  | 'API_ERROR'
+  | 'USER_REPORT';
+
+export interface LogErro {
+  id: string;
+  criado_em: string;
+  usuario_id: string | null;
+  usuario_nome: string | null;
+  usuario_email: string | null;
+  usuario_perfil: string | null;
+  origem: OrigemLogErro;
+  acao_ou_rota: string | null;
+  mensagem: string;
+  stack_trace: string | null;
+  contexto_json: Record<string, any> | null;
+  relato_usuario: string | null;
+  resolvido: boolean;
+}

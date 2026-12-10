@@ -1,5 +1,6 @@
 import { ApiResponse } from "@/types";
 import { clearStoredUser } from "@/lib/auth";
+import { reportError } from "@/lib/error-monitor";
 
 export async function fetchApi<T = any>(action: string, payload: Record<string, any> = {}): Promise<ApiResponse<T>> {
   try {
@@ -28,6 +29,14 @@ export async function fetchApi<T = any>(action: string, payload: Record<string, 
     }
 
     if (!res.ok) {
+      if (res.status >= 500 && action !== "LOG_ERROR" && action !== "LOGIN" && action !== "LOGOUT") {
+        void reportError({
+          origem: "API_ERROR",
+          acaoOuRota: action,
+          mensagem: data?.message || `Erro HTTP ${res.status} ao executar ação ${action}`,
+          contexto: { httpStatus: res.status },
+        });
+      }
       return (
         data || {
           success: false,
@@ -39,6 +48,14 @@ export async function fetchApi<T = any>(action: string, payload: Record<string, 
     return data;
   } catch (error: any) {
     console.error(`Erro ao chamar ação ${action}:`, error);
+    if (action !== "LOG_ERROR" && action !== "LOGIN" && action !== "LOGOUT") {
+      void reportError({
+        origem: "API_ERROR",
+        acaoOuRota: action,
+        mensagem: error?.message || `Falha de rede/comunicação na ação ${action}`,
+        stackTrace: error?.stack,
+      });
+    }
     return {
       success: false,
       message: error?.message || "Erro de comunicação com o servidor",

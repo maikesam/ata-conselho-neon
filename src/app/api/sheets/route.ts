@@ -34,6 +34,13 @@ import {
   getVerifiedSession,
   setSessionCookie,
 } from "@/lib/session";
+import {
+  clearErrorLogs,
+  listErrorLogs,
+  recordErrorLogSafe,
+  toggleErrorLogResolved,
+} from "@/lib/logs-db";
+import { Usuario } from "@/types";
 
 let dynamicScriptUrl = process.env.GOOGLE_SCRIPT_URL || "";
 
@@ -72,6 +79,9 @@ const ADMIN_ONLY_ACTIONS = new Set([
   "SYNC_DATABASE_TO_SHEETS",
   "SYNC_DATABASE",
   "RESET_SYSTEM",
+  "GET_ERROR_LOGS",
+  "TOGGLE_ERROR_LOG_RESOLVED",
+  "CLEAR_ERROR_LOGS",
 ]);
 
 function isValidScriptUrl(url: string): boolean {
@@ -195,9 +205,12 @@ async function callGoogleAppsScript(
 }
 
 export async function POST(req: NextRequest) {
+  let currentAction = "";
+  let currentSession: Usuario | null = null;
   try {
     const body = await req.json();
     const action = String(body?.action || "").trim();
+    currentAction = action;
     const activeUrl = String(dynamicScriptUrl || process.env.GOOGLE_SCRIPT_URL || "").trim();
 
     if (!action) {
@@ -240,6 +253,7 @@ export async function POST(req: NextRequest) {
     // VERIFICAÇÃO OBRIGATÓRIA DE SESSÃO AUTENTICADA NO SERVIDOR
     // =========================================================================
     const session = await getVerifiedSession(req);
+    currentSession = session;
     if (!session) {
       const res = NextResponse.json(
         {
@@ -747,6 +761,50 @@ export async function POST(req: NextRequest) {
         return NextResponse.json(res);
       }
 
+      // =========================================================================
+      // 9. MONITORAMENTO E REGISTRO DE ERROS / BUGS (NEON logs_erros)
+      // =========================================================================
+      case "LOG_ERROR": {
+        const res = await recordErrorLogSafe({
+          usuario: session,
+          origem: String(body.origem || "FRONTEND_ERROR"),
+          acaoOuRota: body.acaoOuRota ? String(body.acaoOuRota) : undefined,
+          mensagem: String(body.mensagem || "Erro não especificado"),
+          stackTrace: body.stackTrace ? String(body.stackTrace) : undefined,
+          contexto: body.contexto,
+          relatoUsuario: body.relatoUsuario ? String(body.relatoUsuario) : undefined,
+        });
+        return NextResponse.json({
+          success: true,
+          id: res.id,
+          message: res.success
+            ? "Registro enviado com sucesso! Obrigado por contribuir com a melhoria do sistema."
+            : "Registro processado.",
+        });
+      }
+
+      case "GET_ERROR_LOGS": {
+        const logs = await listErrorLogs({
+          limit: body.limit,
+          filtroStatus: body.filtroStatus,
+        });
+        return NextResponse.json({ success: true, data: { logs } });
+      }
+
+      case "TOGGLE_ERROR_LOG_RESOLVED": {
+        const res = await toggleErrorLogResolved(
+          String(body.id || ""),
+          body.resolvido
+        );
+        return NextResponse.json(res);
+      }
+
+      case "CLEAR_ERROR_LOGS": {
+        const mode = body.mode === "todos" ? "todos" : "resolvidos";
+        const res = await clearErrorLogs(mode);
+        return NextResponse.json(res);
+      }
+
       default:
         return NextResponse.json(
           {
@@ -756,8 +814,18 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
     }
-  } catch (error) {
+  } catch (error: any) {
     console.error("Erro interno na API /api/sheets:", error);
+    if (currentAction !== "LOG_ERROR") {
+      await recordErrorLogSafe({
+        usuario: currentSession,
+        origem: "API_ERROR",
+        acaoOuRota: currentAction || "/api/sheets",
+        mensagem: error?.message || "Erro interno na API",
+        stackTrace: error?.stack,
+        contexto: { rota: "/api/sheets", action: currentAction || null },
+      });
+    }
     return NextResponse.json(
       {
         success: false,

@@ -8,6 +8,8 @@ if (typeof window !== "undefined") {
 let cachedSql: NeonQueryFunction<false, false> | null = null;
 let schemaEnsured = false;
 let schemaPromise: Promise<void> | null = null;
+let logsTableEnsured = false;
+let logsTablePromise: Promise<void> | null = null;
 
 /**
  * Obtém e valida a string de conexão DATABASE_URL.
@@ -67,6 +69,42 @@ export async function ensureSchema(): Promise<void> {
   });
 
   return schemaPromise;
+}
+
+/**
+ * Garante de forma idempotente a existência da tabela logs_erros no Neon.
+ */
+export async function ensureLogsTable(): Promise<void> {
+  if (logsTableEnsured) return;
+  if (logsTablePromise) return logsTablePromise;
+
+  logsTablePromise = (async () => {
+    const sql = getDb();
+    await sql`
+      CREATE TABLE IF NOT EXISTS logs_erros (
+        id TEXT PRIMARY KEY,
+        criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        usuario_id TEXT,
+        usuario_nome TEXT,
+        usuario_email TEXT,
+        usuario_perfil TEXT,
+        origem TEXT NOT NULL,
+        acao_ou_rota TEXT,
+        mensagem TEXT NOT NULL,
+        stack_trace TEXT,
+        contexto_json JSONB,
+        relato_usuario TEXT,
+        resolvido BOOLEAN NOT NULL DEFAULT FALSE
+      )
+    `;
+    await sql`CREATE INDEX IF NOT EXISTS idx_logs_erros_criado_em ON logs_erros (criado_em DESC)`;
+    await sql`CREATE INDEX IF NOT EXISTS idx_logs_erros_resolvido ON logs_erros (resolvido)`;
+    logsTableEnsured = true;
+  })().finally(() => {
+    logsTablePromise = null;
+  });
+
+  return logsTablePromise;
 }
 
 /**

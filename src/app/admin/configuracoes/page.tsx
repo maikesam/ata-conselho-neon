@@ -38,12 +38,14 @@ import {
   Cloud,
   ExternalLink,
   CloudDownload,
-  X
+  X,
+  Bug
 } from "lucide-react";
+import AdminErrorLogsTab from "@/components/AdminErrorLogsTab";
 
 export default function ConfiguracoesPage() {
   const currentConfig = useSettings();
-  const [activeTab, setActiveTab] = useState<"logos" | "cores" | "senhas" | "planilha" | "zerar">("logos");
+  const [activeTab, setActiveTab] = useState<"logos" | "cores" | "senhas" | "planilha" | "logs" | "zerar">("logos");
 
   // Estados de Configuração Visual
   const [nomeEscola, setNomeEscola] = useState(currentConfig.nomeEscola || "");
@@ -932,6 +934,19 @@ export default function ConfiguracoesPage() {
         >
           <Database className="w-4 h-4 text-emerald-600" />
           Banco de Dados (Neon &amp; Backup)
+        </button>
+
+        <button
+          onClick={() => setActiveTab("logs")}
+          className={`flex items-center gap-2 px-3.5 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer whitespace-nowrap ${
+            activeTab === "logs"
+              ? "text-white shadow-sm"
+              : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+          }`}
+          style={activeTab === "logs" ? { backgroundColor: corPrimaria } : undefined}
+        >
+          <Bug className="w-4 h-4" />
+          Logs &amp; Bugs
         </button>
 
         <button
@@ -2017,7 +2032,14 @@ export default function ConfiguracoesPage() {
       )}
 
       {/* =========================================================================
-          ABA 5: ZERAR SISTEMA / REINICIAR ANO LETIVO (ÁREA CRÍTICA)
+          ABA 5: LOGS DE ERROS & RELATOS DE BUGS
+         ========================================================================= */}
+      {activeTab === "logs" && (
+        <AdminErrorLogsTab corPrimaria={corPrimaria} />
+      )}
+
+      {/* =========================================================================
+          ABA 6: ZERAR SISTEMA / REINICIAR ANO LETIVO (ÁREA CRÍTICA)
          ========================================================================= */}
       {activeTab === "zerar" && (
         <div className="space-y-6">

@@ -39,14 +39,16 @@ import {
   ExternalLink,
   CloudDownload,
   X,
-  Bug
+  Bug,
+  Info
 } from "lucide-react";
 import AdminErrorLogsTab from "@/components/AdminErrorLogsTab";
+import AdminSystemInfoTab from "@/components/AdminSystemInfoTab";
 import ErrorBoundary from "@/components/ErrorBoundary";
 
 export default function ConfiguracoesPage() {
   const currentConfig = useSettings();
-  const [activeTab, setActiveTab] = useState<"logos" | "cores" | "senhas" | "planilha" | "logs" | "zerar">("logos");
+  const [activeTab, setActiveTab] = useState<"logos" | "cores" | "senhas" | "planilha" | "logs" | "sobre" | "zerar">("logos");
 
   // Estados de Configuração Visual
   const [nomeEscola, setNomeEscola] = useState(currentConfig.nomeEscola || "");
@@ -948,6 +950,19 @@ export default function ConfiguracoesPage() {
         >
           <Bug className="w-4 h-4" />
           Logs &amp; Bugs
+        </button>
+
+        <button
+          onClick={() => setActiveTab("sobre")}
+          className={`flex items-center gap-2 px-3.5 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer whitespace-nowrap ${
+            activeTab === "sobre"
+              ? "text-white shadow-sm"
+              : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+          }`}
+          style={activeTab === "sobre" ? { backgroundColor: corPrimaria } : undefined}
+        >
+          <Info className="w-4 h-4" />
+          Sobre o Sistema
         </button>
 
         <button
@@ -2038,6 +2053,16 @@ export default function ConfiguracoesPage() {
          ========================================================================= */}
       {activeTab === "logs" && (
         <AdminErrorLogsTab corPrimaria={corPrimaria} />
+      )}
+
+      {/* =========================================================================
+          ABA 5B: SOBRE O SISTEMA (INFORMAÇÕES INSTITUCIONAIS E VERSÃO)
+         ========================================================================= */}
+      {activeTab === "sobre" && (
+        <AdminSystemInfoTab
+          corPrimaria={corPrimaria}
+          corPrimariaEscura={corPrimariaEscura}
+        />
       )}
 
       {/* =========================================================================

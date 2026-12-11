@@ -7,6 +7,7 @@ import { getStoredUser, clearStoredUser } from "@/lib/auth";
 import { fetchApi } from "@/lib/api";
 import { useSettings } from "@/lib/settings";
 import ErrorMonitorModal from "@/components/ErrorMonitorModal";
+import AboutSystemModal from "@/components/AboutSystemModal";
 import { Usuario } from "@/types";
 import { 
   GraduationCap, 
@@ -118,8 +119,9 @@ export default function Navbar() {
             )}
           </nav>
 
-          {/* Usuário, Reportar Bug e Logout */}
+          {/* Usuário, Sobre, Reportar Bug e Logout */}
           <div className="flex items-center gap-2 sm:gap-3">
+            <AboutSystemModal />
             <ErrorMonitorModal user={user} />
             <div className="text-right hidden sm:block">
               <span className="text-xs font-semibold block text-white leading-tight">{user.nome}</span>
@@ -163,11 +165,15 @@ export default function Navbar() {
                 <Settings className="w-3 h-3" />
                 Configurações
               </Link>
+              <AboutSystemModal compactMobile />
             </>
           ) : (
-            <Link href="/professor" className={getLinkClasses("/professor")}>
-              Minhas Turmas Liberadas
-            </Link>
+            <>
+              <Link href="/professor" className={getLinkClasses("/professor")}>
+                Minhas Turmas Liberadas
+              </Link>
+              <AboutSystemModal compactMobile />
+            </>
           )}
         </div>
       </div>

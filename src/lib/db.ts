@@ -11,6 +11,8 @@ let schemaEnsured = false;
 let schemaPromise: Promise<void> | null = null;
 let logsTableEnsured = false;
 let logsTablePromise: Promise<void> | null = null;
+let systemInfoTableEnsured = false;
+let systemInfoTablePromise: Promise<void> | null = null;
 
 /**
  * Obtém e valida a string de conexão DATABASE_URL.
@@ -122,6 +124,49 @@ export async function ensureLogsTable(): Promise<void> {
   });
 
   return logsTablePromise;
+}
+
+/**
+ * Garante de forma idempotente a existência da tabela configuracoes_sistema no Neon
+ * com o registro único ('geral').
+ */
+export async function ensureSystemInfoTable(): Promise<void> {
+  if (systemInfoTableEnsured) return;
+  if (systemInfoTablePromise) return systemInfoTablePromise;
+
+  systemInfoTablePromise = (async () => {
+    const sql = getDb();
+    await sql`
+      CREATE TABLE IF NOT EXISTS configuracoes_sistema (
+        id TEXT PRIMARY KEY,
+        nome_sistema TEXT NOT NULL DEFAULT 'Sistema de Ata do Conselho de Classe',
+        descricao TEXT NOT NULL DEFAULT '',
+        versao TEXT NOT NULL DEFAULT '1.0.0',
+        data_lancamento TEXT NOT NULL DEFAULT '',
+        desenvolvedor TEXT NOT NULL DEFAULT '',
+        atualizado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `;
+    await sql`
+      INSERT INTO configuracoes_sistema (
+        id, nome_sistema, descricao, versao, data_lancamento, desenvolvedor
+      )
+      VALUES (
+        'geral',
+        'Sistema de Ata do Conselho de Classe',
+        'Plataforma integrada para lançamento de apontamentos pedagógicos, acompanhamento de turmas e emissão oficial da Ata do Conselho de Classe.',
+        '1.0.0',
+        '',
+        ''
+      )
+      ON CONFLICT (id) DO NOTHING
+    `;
+    systemInfoTableEnsured = true;
+  })().finally(() => {
+    systemInfoTablePromise = null;
+  });
+
+  return systemInfoTablePromise;
 }
 
 /**

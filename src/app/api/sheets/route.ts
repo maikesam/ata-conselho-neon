@@ -13,6 +13,7 @@ import {
   getFullBackup,
   getInitialData,
   getInitialDataForProfessor,
+  getSystemInfo,
   getTeacherAta,
   hasProfessorPermission,
   importDatasetToNeon,
@@ -26,6 +27,7 @@ import {
   saveConselho,
   saveDisciplina,
   savePermissoes,
+  saveSystemInfo,
   saveTurma,
   saveUsuario,
   setDefaultDisciplinas,
@@ -87,6 +89,7 @@ const ADMIN_ONLY_ACTIONS = new Set([
   "GET_ERROR_LOGS",
   "TOGGLE_ERROR_LOG_RESOLVED",
   "CLEAR_ERROR_LOGS",
+  "SAVE_SYSTEM_INFO",
 ]);
 
 function isValidScriptUrl(url: string): boolean {
@@ -827,6 +830,19 @@ export async function POST(req: NextRequest) {
       case "CLEAR_ERROR_LOGS": {
         const mode = body.mode === "todos" ? "todos" : "resolvidos";
         const res = await clearErrorLogs(mode);
+        return NextResponse.json(res);
+      }
+
+      // =========================================================================
+      // 10. INFORMAÇÕES DO SISTEMA ("SOBRE")
+      // =========================================================================
+      case "GET_SYSTEM_INFO": {
+        const systemInfo = await getSystemInfo();
+        return NextResponse.json({ success: true, data: systemInfo, systemInfo });
+      }
+
+      case "SAVE_SYSTEM_INFO": {
+        const res = await saveSystemInfo(body.data || body);
         return NextResponse.json(res);
       }
 

@@ -6,12 +6,14 @@ import {
   Permissao,
   RegistroAta,
   StatusConselho,
+  SystemInfo,
   Turma,
   Usuario,
 } from "@/types";
 import {
   ensureInitialAdmin,
   ensureSchema,
+  ensureSystemInfoTable,
   getDb,
   hashPassword,
   isSha256Hex,
@@ -247,7 +249,7 @@ export async function getInitialDataForProfessor(usuarioId: string) {
     ])
   );
 
-  const [turmasRows, disciplinasRows] = await Promise.all([
+  const [turmasRows, disciplinasRows, systemInfo] = await Promise.all([
     turmaIds.length > 0
       ? sql`
           SELECT id, nome, ano_letivo, COALESCE(etapa, turno, '') AS etapa
@@ -264,6 +266,7 @@ export async function getInitialDataForProfessor(usuarioId: string) {
           ORDER BY COALESCE(ordem, 0) ASC, nome ASC
         `
       : Promise.resolve([]),
+    getSystemInfo(),
   ]);
 
   return {
@@ -273,6 +276,7 @@ export async function getInitialDataForProfessor(usuarioId: string) {
     alunos: [],
     conselhos: conselhosRows.map(mapConselhoRow),
     permissoes: permissoesRows.map(mapPermissaoRow),
+    systemInfo,
   };
 }
 
@@ -289,6 +293,7 @@ export async function getInitialData() {
     conselhosRows,
     permissoesRows,
     registrosRows,
+    systemInfo,
   ] = await Promise.all([
     sql`SELECT id, nome, email, perfil, ativo FROM usuarios ORDER BY perfil ASC, nome ASC`,
     sql`
@@ -321,6 +326,7 @@ export async function getInitialData() {
              media_abaixo_7, atualizado_em
       FROM registros_ata
     `,
+    getSystemInfo(),
   ]);
 
   return {
@@ -331,6 +337,7 @@ export async function getInitialData() {
     conselhos: conselhosRows.map(mapConselhoRow),
     permissoes: permissoesRows.map(mapPermissaoRow),
     registrosAta: registrosRows.map(mapRegistroRow),
+    systemInfo,
   };
 }
 
@@ -1749,5 +1756,80 @@ export async function resetSystem() {
   return {
     success: true,
     message: `Sistema zerado com sucesso no PostgreSQL (Neon)! Foram removidas ${turmasRemovidas} turmas, ${alunosRemovidos} alunos, ${conselhosRemovidos} reuniões de conselho e ${registrosRemovidos} registros de atas. Todas as ${totalDiscs} disciplinas cadastradas, os professores e o usuário coordenador foram preservados com segurança.`,
+  };
+}
+
+const DEFAULT_SYSTEM_INFO: SystemInfo = {
+  id: "geral",
+  nome_sistema: "Sistema de Ata do Conselho de Classe",
+  descricao:
+    "Plataforma integrada para lançamento de apontamentos pedagógicos, acompanhamento de turmas e emissão oficial da Ata do Conselho de Classe.",
+  versao: "1.0.0",
+  data_lancamento: "",
+  desenvolvedor: "",
+};
+
+function mapSystemInfoRow(row: any): SystemInfo {
+  if (!row) return { ...DEFAULT_SYSTEM_INFO };
+  return {
+    id: String(row.id || "geral"),
+    nome_sistema: String(row.nome_sistema || DEFAULT_SYSTEM_INFO.nome_sistema),
+    descricao: String(row.descricao ?? ""),
+    versao: String(row.versao || "1.0.0"),
+    data_lancamento: String(row.data_lancamento || ""),
+    desenvolvedor: String(row.desenvolvedor || ""),
+    atualizado_em: row.atualizado_em
+      ? new Date(row.atualizado_em).toISOString()
+      : undefined,
+  };
+}
+
+export async function getSystemInfo(): Promise<SystemInfo> {
+  await ensureSystemInfoTable();
+  const sql = getDb();
+  const rows = await sql`
+    SELECT id, nome_sistema, descricao, versao, data_lancamento, desenvolvedor, atualizado_em
+    FROM configuracoes_sistema
+    WHERE id = 'geral'
+    LIMIT 1
+  `;
+  return mapSystemInfoRow(rows[0]);
+}
+
+export async function saveSystemInfo(
+  input: Partial<SystemInfo>
+): Promise<{ success: boolean; data?: SystemInfo; message?: string }> {
+  await ensureSystemInfoTable();
+  const sql = getDb();
+
+  const nomeSistema =
+    String(input.nome_sistema || "").trim().slice(0, 150) ||
+    DEFAULT_SYSTEM_INFO.nome_sistema;
+  const descricao = String(input.descricao || "").trim().slice(0, 3000);
+  const versao = String(input.versao || "").trim().slice(0, 40) || "1.0.0";
+  const dataLancamento = String(input.data_lancamento || "").trim().slice(0, 40);
+  const desenvolvedor = String(input.desenvolvedor || "").trim().slice(0, 150);
+
+  const rows = await sql`
+    INSERT INTO configuracoes_sistema (
+      id, nome_sistema, descricao, versao, data_lancamento, desenvolvedor, atualizado_em
+    )
+    VALUES (
+      'geral', ${nomeSistema}, ${descricao}, ${versao}, ${dataLancamento}, ${desenvolvedor}, NOW()
+    )
+    ON CONFLICT (id) DO UPDATE SET
+      nome_sistema = EXCLUDED.nome_sistema,
+      descricao = EXCLUDED.descricao,
+      versao = EXCLUDED.versao,
+      data_lancamento = EXCLUDED.data_lancamento,
+      desenvolvedor = EXCLUDED.desenvolvedor,
+      atualizado_em = NOW()
+    RETURNING id, nome_sistema, descricao, versao, data_lancamento, desenvolvedor, atualizado_em
+  `;
+
+  return {
+    success: true,
+    data: mapSystemInfoRow(rows[0]),
+    message: "Informações do sistema atualizadas com sucesso!",
   };
 }

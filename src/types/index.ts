@@ -63,6 +63,16 @@ export interface RegistroAta {
   atualizado_em?: string;
 }
 
+export interface SystemInfo {
+  id: string;
+  nome_sistema: string;
+  descricao: string;
+  versao: string;
+  data_lancamento: string;
+  desenvolvedor: string;
+  atualizado_em?: string;
+}
+
 export interface InitialDataResponse {
   disciplinas: Disciplina[];
   turmas: Turma[];
@@ -71,6 +81,7 @@ export interface InitialDataResponse {
   usuarios: Usuario[];
   permissoes: Permissao[];
   registrosAta?: RegistroAta[];
+  systemInfo?: SystemInfo;
 }
 
 export interface TeacherAtaData {
@@ -137,6 +148,7 @@ export interface ApiResponse<T = any> {
   contagens?: any;
   hasDatabase?: boolean;
   mode?: string;
+  systemInfo?: SystemInfo;
 }
 
 export type OrigemLogErro =

@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { Calendar } from "lucide-react";
 
 interface Props {
@@ -19,7 +20,11 @@ export default function AnoLetivoFilter({
   compact = false,
   label = "Ano Letivo",
 }: Props) {
-  const anoCorrente = new Date().getFullYear();
+  const [anoCorrente, setAnoCorrente] = useState<number | null>(null);
+
+  useEffect(() => {
+    setAnoCorrente(new Date().getFullYear());
+  }, []);
 
   return (
     <div
@@ -40,7 +45,7 @@ export default function AnoLetivoFilter({
         {anos.map((ano) => (
           <option key={ano} value={String(ano)}>
             {ano}
-            {ano === anoCorrente ? " (Atual)" : ""}
+            {anoCorrente !== null && ano === anoCorrente ? " (Atual)" : ""}
           </option>
         ))}
         <option value="ALL">{allLabel}</option>

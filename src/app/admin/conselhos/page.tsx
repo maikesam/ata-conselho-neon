@@ -10,8 +10,8 @@ import { Calendar, Plus, Trash2, Edit2, Check, AlertCircle, Printer, CheckSquare
 export default function ConselhosPage() {
   const [conselhos, setConselhos] = useState<Conselho[]>([]);
   const [turmas, setTurmas] = useState<Turma[]>([]);
-  const [anoFiltro, setAnoFiltro] = useState<string>(String(new Date().getFullYear()));
-  const [anosDisponiveis, setAnosDisponiveis] = useState<number[]>([new Date().getFullYear()]);
+  const [anoFiltro, setAnoFiltro] = useState<string>("ALL");
+  const [anosDisponiveis, setAnosDisponiveis] = useState<number[]>([]);
   const anoInicializadoRef = useRef(false);
   const [loading, setLoading] = useState(true);
   const [salvando, setSalvando] = useState(false);
@@ -26,10 +26,10 @@ export default function ConselhosPage() {
     status: StatusConselho;
   }>({
     titulo: "",
-    ano: 2026,
+    ano: 0,
     trimestre: "1º Trimestre",
     turma_id: "",
-    data_reuniao: new Date().toISOString().split("T")[0],
+    data_reuniao: "",
     status: "ABERTO",
   });
 
@@ -37,6 +37,18 @@ export default function ConselhosPage() {
   const [msg, setMsg] = useState<{ tipo: "ok" | "erro"; texto: string } | null>(null);
 
   useEffect(() => {
+    const hoje = new Date();
+    const anoAtual = hoje.getFullYear();
+    const mes = String(hoje.getMonth() + 1).padStart(2, "0");
+    const dia = String(hoje.getDate()).padStart(2, "0");
+    const dataLocal = `${anoAtual}-${mes}-${dia}`;
+
+    setAnosDisponiveis((prev) => (prev.length > 0 ? prev : [anoAtual]));
+    setForm((prev) => ({
+      ...prev,
+      ano: prev.ano || anoAtual,
+      data_reuniao: prev.data_reuniao || dataLocal,
+    }));
     carregar();
   }, []);
 
@@ -102,7 +114,7 @@ export default function ConselhosPage() {
       setMsg({ tipo: "ok", texto: editando ? "Conselho atualizado!" : "Conselho criado com sucesso!" });
       setForm({
         titulo: "",
-        ano: 2026,
+        ano: new Date().getFullYear(),
         trimestre: "1º Trimestre",
         turma_id: turmas[0]?.id || "",
         data_reuniao: new Date().toISOString().split("T")[0],
@@ -210,7 +222,7 @@ export default function ConselhosPage() {
               <label className="block text-xs font-semibold text-slate-700 mb-1">Ano Letivo</label>
               <input
                 type="number"
-                value={form.ano}
+                value={form.ano || ""}
                 onChange={(e) => setForm({ ...form, ano: Number(e.target.value) })}
                 className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:border-sky-600 focus:ring-1 focus:ring-sky-100 outline-none"
                 required
@@ -266,7 +278,7 @@ export default function ConselhosPage() {
                   setEditando(false);
                   setForm({
                     titulo: "",
-                    ano: 2026,
+                    ano: new Date().getFullYear(),
                     trimestre: "1º Trimestre",
                     turma_id: turmas[0]?.id || "",
                     data_reuniao: new Date().toISOString().split("T")[0],
@@ -327,11 +339,7 @@ export default function ConselhosPage() {
                   const turma = turmas.find((t) => t.id === c.turma_id);
                   const dataFormatada = formatarData(c.data_reuniao);
 
-                  const conselhosFiltrados = useMemo(() => {
-    return conselhos.filter((c) => matchesAnoLetivo(c.ano, anoFiltro));
-  }, [conselhos, anoFiltro]);
-
-  return (
+                  return (
                     <tr key={c.id} className="hover:bg-slate-50">
                       <td className="px-4 py-3">
                         <div className="font-bold text-slate-900">{c.titulo}</div>

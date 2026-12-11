@@ -30,13 +30,15 @@ interface Atribuicao {
 export default function ProfessorDashboardPage() {
   const [user, setUser] = useState<Usuario | null>(null);
   const [atribuicoes, setAtribuicoes] = useState<Atribuicao[]>([]);
-  const [anoFiltro, setAnoFiltro] = useState<string>(String(new Date().getFullYear()));
-  const [anosDisponiveis, setAnosDisponiveis] = useState<number[]>([new Date().getFullYear()]);
+  const [anoFiltro, setAnoFiltro] = useState<string>("ALL");
+  const [anosDisponiveis, setAnosDisponiveis] = useState<number[]>([]);
   const [loading, setLoading] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
   const config = useSettings();
 
   useEffect(() => {
+    const anoAtual = new Date().getFullYear();
+    setAnosDisponiveis((prev) => (prev.length > 0 ? prev : [anoAtual]));
     const u = getStoredUser();
     setUser(u);
     if (u) {

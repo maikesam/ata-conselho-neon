@@ -30,8 +30,8 @@ export default function TurmasPage() {
   const [loading, setLoading] = useState(true);
   const [salvando, setSalvando] = useState(false);
   const [turmaSelecionada, setTurmaSelecionada] = useState<string | null>(null);
-  const [anoFiltro, setAnoFiltro] = useState<string>(String(new Date().getFullYear()));
-  const [anosDisponiveis, setAnosDisponiveis] = useState<number[]>([new Date().getFullYear()]);
+  const [anoFiltro, setAnoFiltro] = useState<string>("ALL");
+  const [anosDisponiveis, setAnosDisponiveis] = useState<number[]>([]);
   const anoInicializadoRef = useRef(false);
 
   const [form, setForm] = useState<{
@@ -79,6 +79,8 @@ export default function TurmasPage() {
   const [migrandoAlunos, setMigrandoAlunos] = useState(false);
 
   useEffect(() => {
+    const anoAtual = new Date().getFullYear();
+    setAnosDisponiveis((prev) => (prev.length > 0 ? prev : [anoAtual]));
     carregar();
   }, []);
 

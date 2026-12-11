@@ -21,8 +21,8 @@ function LiberacoesContent() {
 
   const [selectedProfId, setSelectedProfId] = useState<string>(initialProfId);
   const [selectedConselhoId, setSelectedConselhoId] = useState<string>(initialConselhoId);
-  const [anoFiltro, setAnoFiltro] = useState<string>(String(new Date().getFullYear()));
-  const [anosDisponiveis, setAnosDisponiveis] = useState<number[]>([new Date().getFullYear()]);
+  const [anoFiltro, setAnoFiltro] = useState<string>("ALL");
+  const [anosDisponiveis, setAnosDisponiveis] = useState<number[]>([]);
   const anoInicializadoRef = useRef(false);
   const [dirtyScopes, setDirtyScopes] = useState<string[]>([]);
 
@@ -31,6 +31,8 @@ function LiberacoesContent() {
   const [msg, setMsg] = useState<{ tipo: "ok" | "erro"; texto: string } | null>(null);
 
   useEffect(() => {
+    const anoAtual = new Date().getFullYear();
+    setAnosDisponiveis((prev) => (prev.length > 0 ? prev : [anoAtual]));
     carregar();
   }, []);
 

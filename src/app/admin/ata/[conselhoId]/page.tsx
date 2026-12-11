@@ -22,12 +22,14 @@ export default function AtaConsolidadaPage() {
   const [ataData, setAtaData] = useState<ConsolidatedAtaData | null>(null);
   const [todosConselhos, setTodosConselhos] = useState<Conselho[]>([]);
   const [todasTurmas, setTodasTurmas] = useState<Turma[]>([]);
-  const [anoFiltro, setAnoFiltro] = useState<string>(String(new Date().getFullYear()));
-  const [anosDisponiveis, setAnosDisponiveis] = useState<number[]>([new Date().getFullYear()]);
+  const [anoFiltro, setAnoFiltro] = useState<string>("ALL");
+  const [anosDisponiveis, setAnosDisponiveis] = useState<number[]>([]);
   const [loading, setLoading] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
 
   useEffect(() => {
+    const anoAtual = new Date().getFullYear();
+    setAnosDisponiveis((prev) => (prev.length > 0 ? prev : [anoAtual]));
     carregarListaConselhos();
   }, []);
 

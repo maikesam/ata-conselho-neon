@@ -22,12 +22,14 @@ import {
 
 export default function AdminDashboardPage() {
   const [data, setData] = useState<InitialDataResponse | null>(null);
-  const [anoFiltro, setAnoFiltro] = useState<string>(String(new Date().getFullYear()));
-  const [anosDisponiveis, setAnosDisponiveis] = useState<number[]>([new Date().getFullYear()]);
+  const [anoFiltro, setAnoFiltro] = useState<string>("ALL");
+  const [anosDisponiveis, setAnosDisponiveis] = useState<number[]>([]);
   const [loading, setLoading] = useState(true);
   const config = useSettings();
 
   useEffect(() => {
+    const anoAtual = new Date().getFullYear();
+    setAnosDisponiveis((prev) => (prev.length > 0 ? prev : [anoAtual]));
     carregarDados();
   }, []);
 

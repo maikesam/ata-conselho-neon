@@ -42,6 +42,7 @@ import {
   Bug
 } from "lucide-react";
 import AdminErrorLogsTab from "@/components/AdminErrorLogsTab";
+import ErrorBoundary from "@/components/ErrorBoundary";
 
 export default function ConfiguracoesPage() {
   const currentConfig = useSettings();
@@ -962,6 +963,7 @@ export default function ConfiguracoesPage() {
         </button>
       </div>
 
+      <ErrorBoundary sectionName={`Configurações (${activeTab})`} resetKeys={[activeTab]}>
       {/* =========================================================================
           ABA 1: LOGOS E CABEÇALHO DO RELATÓRIO (ATA OFICIAL)
          ========================================================================= */}
@@ -2159,6 +2161,7 @@ export default function ConfiguracoesPage() {
           </div>
         </div>
       )}
+      </ErrorBoundary>
       {/* =========================================================================
           MODAL: CARREGAR DADOS DA PLANILHA GOOGLE (SELEÇÃO DE MODELO/VERSÃO)
          ========================================================================= */}

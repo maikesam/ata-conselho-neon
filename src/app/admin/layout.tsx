@@ -1,13 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { getStoredUser, setStoredUser, clearStoredUser } from "@/lib/auth";
 import { fetchApi } from "@/lib/api";
 import Navbar from "@/components/Navbar";
+import ErrorBoundary from "@/components/ErrorBoundary";
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
+  const pathname = usePathname();
   const [authorized, setAuthorized] = useState(false);
 
   useEffect(() => {
@@ -48,9 +50,13 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-100">
-      <Navbar />
+      <ErrorBoundary sectionName="Barra de Navegação">
+        <Navbar />
+      </ErrorBoundary>
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        {children}
+        <ErrorBoundary sectionName="Área Administrativa" resetKeys={[pathname]}>
+          {children}
+        </ErrorBoundary>
       </main>
     </div>
   );

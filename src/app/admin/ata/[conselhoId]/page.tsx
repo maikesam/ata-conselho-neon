@@ -7,6 +7,7 @@ import { ConsolidatedAtaData, Conselho, Turma } from "@/types";
 import { useSettings } from "@/lib/settings";
 import { detectarAnoLetivo, matchesAnoLetivo } from "@/lib/ano-letivo";
 import AnoLetivoFilter from "@/components/AnoLetivoFilter";
+import ErrorBoundary from "@/components/ErrorBoundary";
 import HeaderAtaOficial from "@/components/HeaderAtaOficial";
 import TabelaMatricialAta from "@/components/TabelaMatricialAta";
 import ResumoAutomaticoAta from "@/components/ResumoAutomaticoAta";
@@ -111,7 +112,8 @@ export default function AtaConsolidadaPage() {
   return (
     <div className="space-y-6">
       {/* Barra Superior de Ações (Oculta na Impressão) */}
-      <div className="no-print bg-white p-4 rounded-xl border border-slate-200 shadow-sm space-y-3">
+      <ErrorBoundary sectionName="Barra de Filtros da Ata" resetKeys={[conselhoId]}>
+        <div className="no-print bg-white p-4 rounded-xl border border-slate-200 shadow-sm space-y-3">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <button
@@ -195,9 +197,11 @@ export default function AtaConsolidadaPage() {
           </div>
         )}
       </div>
+      </ErrorBoundary>
 
       {/* DOCUMENTO OFICIAL FORMATADO PARA IMPRESSÃO / PDF */}
-      <div className="bg-white border border-slate-300 shadow-lg p-6 sm:p-8 rounded-xl max-w-5xl mx-auto print:border-none print:shadow-none print:p-0 print:max-w-none">
+      <ErrorBoundary sectionName="Ata Consolidada Oficial" resetKeys={[conselhoId]} onReset={carregarAta}>
+        <div className="bg-white border border-slate-300 shadow-lg p-6 sm:p-8 rounded-xl max-w-5xl mx-auto print:border-none print:shadow-none print:p-0 print:max-w-none">
         {/* Cabeçalho Oficial */}
         <HeaderAtaOficial conselho={conselho} turma={turma} />
 
@@ -247,6 +251,7 @@ export default function AtaConsolidadaPage() {
         {/* Relação dos Professores que Preencheram e Linhas de Assinatura */}
         <ProfessoresListaAta professores={professoresPreencheram} />
       </div>
+      </ErrorBoundary>
     </div>
   );
 }

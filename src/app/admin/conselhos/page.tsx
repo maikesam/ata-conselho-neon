@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { fetchApi, formatarData } from "@/lib/api";
 import { detectarAnoLetivo, matchesAnoLetivo } from "@/lib/ano-letivo";
 import AnoLetivoFilter from "@/components/AnoLetivoFilter";
+import ErrorBoundary from "@/components/ErrorBoundary";
 import { Conselho, StatusConselho, Turma } from "@/types";
 import { Calendar, Plus, Trash2, Edit2, Check, AlertCircle, Printer, CheckSquare, Clock } from "lucide-react";
 
@@ -178,7 +179,8 @@ export default function ConselhosPage() {
       )}
 
       {/* Formulário de Criação/Edição */}
-      <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+      <ErrorBoundary sectionName="Formulário de Conselhos">
+        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
         <h2 className="text-sm font-bold text-slate-800 mb-3 flex items-center gap-2">
           {editando ? <Edit2 className="w-4 h-4 text-amber-600" /> : <Plus className="w-4 h-4 text-sky-600" />}
           {editando ? "Editar Conselho de Classe" : "Configurar Novo Conselho de Classe"}
@@ -300,9 +302,11 @@ export default function ConselhosPage() {
           </div>
         </form>
       </div>
+      </ErrorBoundary>
 
       {/* Tabela de Conselhos */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+      <ErrorBoundary sectionName="Conselhos & Atas" onReset={carregar}>
+        <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="px-5 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
           <span className="text-xs font-bold text-slate-700 uppercase">
             Conselhos Cadastrados ({conselhosFiltrados.length})
@@ -395,6 +399,7 @@ export default function ConselhosPage() {
           </table>
         </div>
       </div>
+      </ErrorBoundary>
     </div>
   );
 }

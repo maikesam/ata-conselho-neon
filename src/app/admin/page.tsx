@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { fetchApi, formatarData } from "@/lib/api";
 import { useSettings } from "@/lib/settings";
+import { detectarAnoLetivo, matchesAnoLetivo } from "@/lib/ano-letivo";
+import AnoLetivoFilter from "@/components/AnoLetivoFilter";
 import { InitialDataResponse, Conselho } from "@/types";
 import { 
   BookOpen, 
@@ -20,6 +22,8 @@ import {
 
 export default function AdminDashboardPage() {
   const [data, setData] = useState<InitialDataResponse | null>(null);
+  const [anoFiltro, setAnoFiltro] = useState<string>(String(new Date().getFullYear()));
+  const [anosDisponiveis, setAnosDisponiveis] = useState<number[]>([new Date().getFullYear()]);
   const [loading, setLoading] = useState(true);
   const config = useSettings();
 
@@ -32,9 +36,19 @@ export default function AdminDashboardPage() {
     const res = await fetchApi<InitialDataResponse>("GET_INITIAL_DATA");
     if (res.success && res.data) {
       setData(res.data);
+      const { anosDisponiveis: anos, anoPadrao } = detectarAnoLetivo({
+        turmas: res.data.turmas || [],
+        conselhos: res.data.conselhos || [],
+      });
+      setAnosDisponiveis(anos);
+      setAnoFiltro(String(anoPadrao));
     }
     setLoading(false);
   };
+
+  const conselhosFiltrados = useMemo(() => {
+    return (data?.conselhos || []).filter((c) => matchesAnoLetivo(c.ano, anoFiltro));
+  }, [data?.conselhos, anoFiltro]);
 
   if (loading) {
     return (
@@ -126,28 +140,37 @@ export default function AdminDashboardPage() {
 
       {/* Lista de Conselhos de Classe Ativos */}
       <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-        <div className="p-5 border-b border-slate-200 flex items-center justify-between">
+        <div className="p-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-slate-800">Conselhos de Classe Registrados</h2>
+            <h2 className="text-base font-bold text-slate-800">Conselhos de Classe &amp; Emissão de Atas</h2>
             <p className="text-xs text-slate-500 mt-0.5">
               Acompanhe o andamento e visualize a Ata consolidada oficial de cada turma.
             </p>
           </div>
-          <a
-            href="/admin/conselhos"
-            className="text-xs text-sky-700 font-semibold hover:underline flex items-center gap-1"
-          >
-            Gerenciar Conselhos <ArrowRight className="w-3.5 h-3.5" />
-          </a>
+          <div className="flex flex-wrap items-center gap-3">
+            <AnoLetivoFilter
+              value={anoFiltro}
+              anos={anosDisponiveis}
+              onChange={setAnoFiltro}
+            />
+            <a
+              href="/admin/conselhos"
+              className="text-xs text-sky-700 font-semibold hover:underline flex items-center gap-1"
+            >
+              Gerenciar Conselhos <ArrowRight className="w-3.5 h-3.5" />
+            </a>
+          </div>
         </div>
 
         <div className="divide-y divide-slate-100">
-          {conselhos.length === 0 ? (
+          {conselhosFiltrados.length === 0 ? (
             <div className="p-8 text-center text-slate-500 text-sm">
-              Nenhum conselho cadastrado até o momento.
+              {conselhos.length > 0
+                ? `Nenhum conselho registrado no ano letivo ${anoFiltro}.`
+                : "Nenhum conselho cadastrado até o momento."}
             </div>
           ) : (
-            conselhos.map((c) => {
+            conselhosFiltrados.map((c) => {
               const turma = turmas.find((t) => t.id === c.turma_id);
               const dataFormatada = formatarData(c.data_reuniao);
 

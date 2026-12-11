@@ -1,13 +1,18 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { fetchApi, formatarData } from "@/lib/api";
+import { detectarAnoLetivo, matchesAnoLetivo } from "@/lib/ano-letivo";
+import AnoLetivoFilter from "@/components/AnoLetivoFilter";
 import { Conselho, StatusConselho, Turma } from "@/types";
 import { Calendar, Plus, Trash2, Edit2, Check, AlertCircle, Printer, CheckSquare, Clock } from "lucide-react";
 
 export default function ConselhosPage() {
   const [conselhos, setConselhos] = useState<Conselho[]>([]);
   const [turmas, setTurmas] = useState<Turma[]>([]);
+  const [anoFiltro, setAnoFiltro] = useState<string>(String(new Date().getFullYear()));
+  const [anosDisponiveis, setAnosDisponiveis] = useState<number[]>([new Date().getFullYear()]);
+  const anoInicializadoRef = useRef(false);
   const [loading, setLoading] = useState(true);
   const [salvando, setSalvando] = useState(false);
 
@@ -39,10 +44,31 @@ export default function ConselhosPage() {
     setLoading(true);
     const res = await fetchApi<{ conselhos: Conselho[]; turmas: Turma[] }>("GET_INITIAL_DATA");
     if (res.success && res.data) {
-      setConselhos(res.data.conselhos || []);
-      setTurmas(res.data.turmas || []);
-      if (!form.turma_id && (res.data.turmas?.length || 0) > 0) {
-        setForm((prev) => ({ ...prev, turma_id: res.data?.turmas?.[0]?.id || "" }));
+      const listaConselhos = res.data.conselhos || [];
+      const listaTurmas = res.data.turmas || [];
+      setConselhos(listaConselhos);
+      setTurmas(listaTurmas);
+
+      const { anosDisponiveis: anos, anoPadrao } = detectarAnoLetivo({
+        turmas: listaTurmas,
+        conselhos: listaConselhos,
+      });
+      setAnosDisponiveis(anos);
+
+      let anoEfetivo = anoFiltro;
+      if (!anoInicializadoRef.current) {
+        anoInicializadoRef.current = true;
+        anoEfetivo = String(anoPadrao);
+        setAnoFiltro(anoEfetivo);
+        setForm((prev) => ({ ...prev, ano: anoPadrao }));
+      }
+
+      if (!form.turma_id && listaTurmas.length > 0) {
+        const turmasDoAno = listaTurmas.filter((t) => matchesAnoLetivo(t.ano_letivo, anoEfetivo));
+        setForm((prev) => ({
+          ...prev,
+          turma_id: turmasDoAno[0]?.id || listaTurmas[0]?.id || "",
+        }));
       }
     }
     setLoading(false);
@@ -114,6 +140,10 @@ export default function ConselhosPage() {
       setMsg({ tipo: "erro", texto: res.message || "Erro ao excluir conselho." });
     }
   };
+
+  const conselhosFiltrados = useMemo(() => {
+    return conselhos.filter((c) => matchesAnoLetivo(c.ano, anoFiltro));
+  }, [conselhos, anoFiltro]);
 
   return (
     <div className="space-y-6">
@@ -261,8 +291,15 @@ export default function ConselhosPage() {
 
       {/* Tabela de Conselhos */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="px-5 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
-          <span className="text-xs font-bold text-slate-700 uppercase">Conselhos Cadastrados ({conselhos.length})</span>
+        <div className="px-5 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+          <span className="text-xs font-bold text-slate-700 uppercase">
+            Conselhos Cadastrados ({conselhosFiltrados.length})
+          </span>
+          <AnoLetivoFilter
+            value={anoFiltro}
+            anos={anosDisponiveis}
+            onChange={setAnoFiltro}
+          />
         </div>
 
         <div className="overflow-x-auto">
@@ -277,18 +314,24 @@ export default function ConselhosPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {conselhos.length === 0 ? (
+              {conselhosFiltrados.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
-                    Nenhum conselho cadastrado.
+                    {conselhos.length > 0
+                      ? `Nenhum conselho cadastrado em ${anoFiltro}.`
+                      : "Nenhum conselho cadastrado."}
                   </td>
                 </tr>
               ) : (
-                conselhos.map((c) => {
+                conselhosFiltrados.map((c) => {
                   const turma = turmas.find((t) => t.id === c.turma_id);
                   const dataFormatada = formatarData(c.data_reuniao);
 
-                  return (
+                  const conselhosFiltrados = useMemo(() => {
+    return conselhos.filter((c) => matchesAnoLetivo(c.ano, anoFiltro));
+  }, [conselhos, anoFiltro]);
+
+  return (
                     <tr key={c.id} className="hover:bg-slate-50">
                       <td className="px-4 py-3">
                         <div className="font-bold text-slate-900">{c.titulo}</div>

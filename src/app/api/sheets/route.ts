@@ -18,6 +18,7 @@ import {
   importDatasetToNeon,
   importFotosLote,
   loginUsuario,
+  migrarAlunos,
   resetPassword,
   resetSystem,
   saveAluno,
@@ -61,6 +62,8 @@ const ADMIN_ONLY_ACTIONS = new Set([
   "DELETE_TURMA",
   "IMPORT_ALUNOS",
   "IMPORT_FOTOS_LOTE",
+  "MOVE_ALUNOS",
+  "COPY_ALUNOS",
   "SAVE_ALUNO",
   "DELETE_ALUNO",
   "SAVE_PROFESSOR",
@@ -501,6 +504,18 @@ export async function POST(req: NextRequest) {
         const res = await importFotosLote({
           turmaId: body.turmaId ? String(body.turmaId) : undefined,
           texto: body.texto ? String(body.texto) : "",
+        });
+        return NextResponse.json(res);
+      }
+
+      case "MOVE_ALUNOS":
+      case "COPY_ALUNOS": {
+        const res = await migrarAlunos({
+          modo: action === "COPY_ALUNOS" ? "COPY" : "MOVE",
+          alunoIds: Array.isArray(body.alunoIds) ? body.alunoIds : [],
+          turmaOrigemId: String(body.turmaOrigemId || ""),
+          turmaDestinoId: String(body.turmaDestinoId || ""),
+          numeracao: body.numeracao === "FINAL" ? "FINAL" : "ALFABETICA",
         });
         return NextResponse.json(res);
       }

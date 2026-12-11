@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useState, useMemo, Suspense } from "react";
+import { useEffect, useState, useMemo, useRef, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { fetchApi } from "@/lib/api";
+import { detectarAnoLetivo, matchesAnoLetivo } from "@/lib/ano-letivo";
+import AnoLetivoFilter from "@/components/AnoLetivoFilter";
 import { Conselho, Disciplina, Permissao, Turma, Usuario } from "@/types";
 import { CheckSquare, Square, Save, Check, AlertCircle, Filter, UserCheck, Calendar } from "lucide-react";
 
@@ -19,6 +21,9 @@ function LiberacoesContent() {
 
   const [selectedProfId, setSelectedProfId] = useState<string>(initialProfId);
   const [selectedConselhoId, setSelectedConselhoId] = useState<string>(initialConselhoId);
+  const [anoFiltro, setAnoFiltro] = useState<string>(String(new Date().getFullYear()));
+  const [anosDisponiveis, setAnosDisponiveis] = useState<number[]>([new Date().getFullYear()]);
+  const anoInicializadoRef = useRef(false);
   const [dirtyScopes, setDirtyScopes] = useState<string[]>([]);
 
   const [loading, setLoading] = useState(true);
@@ -41,17 +46,37 @@ function LiberacoesContent() {
 
     if (res.success && res.data) {
       const profs = (res.data.usuarios || []).filter((u) => u.perfil === "PROFESSOR");
+      const listaConselhos = res.data.conselhos || [];
+      const listaTurmas = res.data.turmas || [];
       setUsuarios(profs);
       setDisciplinas(res.data.disciplinas || []);
-      setConselhos(res.data.conselhos || []);
-      setTurmas(res.data.turmas || []);
+      setConselhos(listaConselhos);
+      setTurmas(listaTurmas);
       setPermissoes(res.data.permissoes || []);
+
+      const { anosDisponiveis: anos, anoPadrao } = detectarAnoLetivo({
+        turmas: listaTurmas,
+        conselhos: listaConselhos,
+      });
+      setAnosDisponiveis(anos);
+
+      let anoEfetivo = anoFiltro;
+      if (!anoInicializadoRef.current) {
+        anoInicializadoRef.current = true;
+        const conselhoInicial = initialConselhoId
+          ? listaConselhos.find((c) => String(c.id) === String(initialConselhoId))
+          : null;
+        anoEfetivo = conselhoInicial?.ano ? String(conselhoInicial.ano) : String(anoPadrao);
+        setAnoFiltro(anoEfetivo);
+      }
+
+      const conselhosDoAno = listaConselhos.filter((c) => matchesAnoLetivo(c.ano, anoEfetivo));
 
       if (!selectedProfId && profs.length > 0) {
         setSelectedProfId(profs[0].id);
       }
-      if (!selectedConselhoId && (res.data.conselhos?.length || 0) > 0) {
-        setSelectedConselhoId(res.data.conselhos[0].id);
+      if (!selectedConselhoId && conselhosDoAno.length > 0) {
+        setSelectedConselhoId(conselhosDoAno[0].id);
       }
     }
     setLoading(false);
@@ -159,8 +184,20 @@ function LiberacoesContent() {
     }
   };
 
+  const conselhosFiltrados = useMemo(() => {
+    return conselhos.filter((c) => matchesAnoLetivo(c.ano, anoFiltro));
+  }, [conselhos, anoFiltro]);
+
+  const handleAnoFiltroChange = (novoAno: string) => {
+    setAnoFiltro(novoAno);
+    const filtrados = conselhos.filter((c) => matchesAnoLetivo(c.ano, novoAno));
+    if (selectedConselhoId !== "ALL" && !filtrados.some((c) => c.id === selectedConselhoId)) {
+      setSelectedConselhoId(filtrados[0]?.id || "ALL");
+    }
+  };
+
   const professorAtual = usuarios.find((u) => u.id === selectedProfId);
-  const conselhoAtual = conselhos.find((c) => c.id === selectedConselhoId);
+  const conselhoAtual = conselhosFiltrados.find((c) => c.id === selectedConselhoId);
 
   return (
     <div className="space-y-6">
@@ -193,9 +230,9 @@ function LiberacoesContent() {
         </div>
       )}
 
-      {/* Seletor de Professor */}
-      <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col sm:flex-row items-center gap-4">
-        <div className="w-full sm:w-1/2">
+      {/* Seletor de Professor, Ano Letivo e Conselho */}
+      <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm grid grid-cols-1 md:grid-cols-12 items-end gap-4">
+        <div className="md:col-span-5">
           <label className="block text-xs font-bold text-slate-700 uppercase mb-1 flex items-center gap-1.5">
             <UserCheck className="w-4 h-4 text-sky-600" />
             Selecione o Professor:
@@ -213,7 +250,26 @@ function LiberacoesContent() {
           </select>
         </div>
 
-        <div className="w-full sm:w-1/2">
+        <div className="md:col-span-2">
+          <label className="block text-xs font-bold text-slate-700 uppercase mb-1 flex items-center gap-1.5">
+            <Filter className="w-4 h-4 text-[#BE123C]" />
+            Ano Letivo:
+          </label>
+          <select
+            value={anoFiltro}
+            onChange={(e) => handleAnoFiltroChange(e.target.value)}
+            className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:border-[#BE123C] outline-none font-bold bg-white"
+          >
+            {anosDisponiveis.map((ano) => (
+              <option key={ano} value={String(ano)}>
+                {ano}
+              </option>
+            ))}
+            <option value="ALL">Todos</option>
+          </select>
+        </div>
+
+        <div className="md:col-span-5">
           <label className="block text-xs font-bold text-slate-700 uppercase mb-1 flex items-center gap-1.5">
             <Calendar className="w-4 h-4 text-purple-600" />
             Filtrar por Conselho de Classe / Turma:
@@ -223,8 +279,8 @@ function LiberacoesContent() {
             onChange={(e) => setSelectedConselhoId(e.target.value)}
             className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:border-sky-600 outline-none font-medium bg-white"
           >
-            <option value="ALL">Visualizar Todos os Conselhos</option>
-            {conselhos.map((c) => {
+            <option value="ALL">Visualizar Todos os Conselhos ({conselhosFiltrados.length})</option>
+            {conselhosFiltrados.map((c) => {
               const turma = turmas.find((t) => t.id === c.turma_id);
               return (
                 <option key={c.id} value={c.id}>
@@ -238,7 +294,15 @@ function LiberacoesContent() {
 
       {/* Matriz de Liberação */}
       <div className="space-y-6">
-        {(selectedConselhoId === "ALL" ? conselhos : conselhos.filter((c) => c.id === selectedConselhoId)).map((conselho) => {
+        {conselhosFiltrados.length === 0 ? (
+          <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-xs text-slate-500">
+            Nenhum conselho encontrado para o ano letivo selecionado ({anoFiltro}).
+          </div>
+        ) : (
+          (selectedConselhoId === "ALL"
+            ? conselhosFiltrados
+            : conselhosFiltrados.filter((c) => c.id === selectedConselhoId)
+          ).map((conselho) => {
           const turma = turmas.find((t) => t.id === conselho.turma_id);
 
           return (
@@ -292,7 +356,8 @@ function LiberacoesContent() {
               </div>
             </div>
           );
-        })}
+        })
+        )}
       </div>
     </div>
   );

@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { fetchApi, formatarData } from "@/lib/api";
 import { getStoredUser } from "@/lib/auth";
 import { useSettings } from "@/lib/settings";
+import { detectarAnoLetivo, matchesAnoLetivo } from "@/lib/ano-letivo";
+import AnoLetivoFilter from "@/components/AnoLetivoFilter";
 import { Conselho, Disciplina, Permissao, Turma, Usuario } from "@/types";
 import {
   BookOpen,
@@ -28,6 +30,8 @@ interface Atribuicao {
 export default function ProfessorDashboardPage() {
   const [user, setUser] = useState<Usuario | null>(null);
   const [atribuicoes, setAtribuicoes] = useState<Atribuicao[]>([]);
+  const [anoFiltro, setAnoFiltro] = useState<string>(String(new Date().getFullYear()));
+  const [anosDisponiveis, setAnosDisponiveis] = useState<number[]>([new Date().getFullYear()]);
   const [loading, setLoading] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
   const config = useSettings();
@@ -75,11 +79,23 @@ export default function ProfessorDashboardPage() {
       });
 
       setAtribuicoes(lista);
+      const { anosDisponiveis: anos, anoPadrao } = detectarAnoLetivo({
+        turmas: lista.map((i) => i.turma),
+        conselhos: lista.map((i) => i.conselho),
+      });
+      setAnosDisponiveis(anos);
+      setAnoFiltro(String(anoPadrao));
     } else {
       setErro(res.message || "Não foi possível carregar suas atribuições liberadas.");
     }
     setLoading(false);
   };
+
+  const atribuicoesFiltradas = useMemo(() => {
+    return atribuicoes.filter((item) =>
+      matchesAnoLetivo(item.conselho.ano || item.turma.ano_letivo, anoFiltro)
+    );
+  }, [atribuicoes, anoFiltro]);
 
   if (loading) {
     return (
@@ -93,8 +109,8 @@ export default function ProfessorDashboardPage() {
     );
   }
 
-  const totalTurmasUnicas = new Set(atribuicoes.map((item) => item.turma.id)).size;
-  const totalConselhosAbertos = atribuicoes.filter(
+  const totalTurmasUnicas = new Set(atribuicoesFiltradas.map((item) => item.turma.id)).size;
+  const totalConselhosAbertos = atribuicoesFiltradas.filter(
     (item) => !item.conselho.status || String(item.conselho.status).toUpperCase() === "ABERTO"
   ).length;
 
@@ -122,7 +138,7 @@ export default function ProfessorDashboardPage() {
               <Layers className="w-3.5 h-3.5" />
               Atribuições Liberadas
             </span>
-            <span className="text-xl font-bold text-white block mt-0.5">{atribuicoes.length}</span>
+            <span className="text-xl font-bold text-white block mt-0.5">{atribuicoesFiltradas.length}</span>
           </div>
 
           <div className="flex-1 sm:flex-initial bg-white/15 backdrop-blur-sm px-4 py-2.5 rounded-xl border border-white/25 text-left sm:text-right min-w-[120px]">
@@ -144,30 +160,54 @@ export default function ProfessorDashboardPage() {
 
       {/* Lista de Atribuições Liberadas */}
       <div>
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
-          <h2 className="text-base font-bold text-slate-800 flex items-center gap-2">
-            <CheckCircle2 className="w-5 h-5" style={{ color: config.corPrimaria }} />
-            Minhas Atribuições Liberadas para Preenchimento
-          </h2>
-          {atribuicoes.length > 0 && (
-            <span className="text-xs text-slate-500 font-medium">
-              {totalConselhosAbertos} {totalConselhosAbertos === 1 ? "aberta para edição" : "abertas para edição"} de{" "}
-              {atribuicoes.length} {atribuicoes.length === 1 ? "atribuição" : "atribuições"}
-            </span>
-          )}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+          <div>
+            <h2 className="text-base font-bold text-slate-800 flex items-center gap-2">
+              <CheckCircle2 className="w-5 h-5" style={{ color: config.corPrimaria }} />
+              Minhas Atribuições Liberadas para Preenchimento
+            </h2>
+            {atribuicoesFiltradas.length > 0 && (
+              <span className="text-xs text-slate-500 font-medium block mt-0.5">
+                {totalConselhosAbertos} {totalConselhosAbertos === 1 ? "aberta para edição" : "abertas para edição"} de{" "}
+                {atribuicoesFiltradas.length} {atribuicoesFiltradas.length === 1 ? "atribuição" : "atribuições"}
+              </span>
+            )}
+          </div>
+
+          <AnoLetivoFilter
+            value={anoFiltro}
+            anos={anosDisponiveis}
+            onChange={setAnoFiltro}
+          />
         </div>
 
-        {atribuicoes.length === 0 ? (
+        {atribuicoesFiltradas.length === 0 ? (
           <div className="bg-white rounded-xl p-8 border border-slate-200 text-center shadow-sm">
             <AlertCircle className="w-12 h-12 text-amber-500 mx-auto mb-3" />
-            <h3 className="text-base font-bold text-slate-800">Nenhuma liberação ativa</h3>
+            <h3 className="text-base font-bold text-slate-800">
+              {atribuicoes.length > 0
+                ? `Nenhuma atribuição liberada em ${anoFiltro}`
+                : "Nenhuma liberação ativa"}
+            </h3>
             <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-              No momento você não possui turmas ou disciplinas liberadas pela Coordenação Pedagógica para preenchimento da Ata.
+              {atribuicoes.length > 0
+                ? "Selecione outro ano letivo ou \"Todos os anos\" no filtro acima para consultar conselhos anteriores."
+                : "No momento você não possui turmas ou disciplinas liberadas pela Coordenação Pedagógica para preenchimento da Ata."}
             </p>
+            {atribuicoes.length > 0 && anoFiltro !== "ALL" && (
+              <button
+                type="button"
+                onClick={() => setAnoFiltro("ALL")}
+                className="mt-4 px-4 py-2 text-xs font-bold text-white rounded-lg cursor-pointer"
+                style={{ backgroundColor: config.corPrimaria }}
+              >
+                Ver Todos os Anos
+              </button>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {atribuicoes.map((item, idx) => {
+            {atribuicoesFiltradas.map((item, idx) => {
               const statusUpper = String(item.conselho.status || "ABERTO").toUpperCase();
               const conselhoAberto = statusUpper === "ABERTO";
 

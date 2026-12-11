@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { fetchApi } from "@/lib/api";
-import { ConsolidatedAtaData } from "@/types";
+import { ConsolidatedAtaData, Conselho, Turma } from "@/types";
 import { useSettings } from "@/lib/settings";
+import { detectarAnoLetivo, matchesAnoLetivo } from "@/lib/ano-letivo";
+import AnoLetivoFilter from "@/components/AnoLetivoFilter";
 import HeaderAtaOficial from "@/components/HeaderAtaOficial";
 import TabelaMatricialAta from "@/components/TabelaMatricialAta";
 import ResumoAutomaticoAta from "@/components/ResumoAutomaticoAta";
@@ -18,14 +20,43 @@ export default function AtaConsolidadaPage() {
   const conselhoId = params?.conselhoId as string;
 
   const [ataData, setAtaData] = useState<ConsolidatedAtaData | null>(null);
+  const [todosConselhos, setTodosConselhos] = useState<Conselho[]>([]);
+  const [todasTurmas, setTodasTurmas] = useState<Turma[]>([]);
+  const [anoFiltro, setAnoFiltro] = useState<string>(String(new Date().getFullYear()));
+  const [anosDisponiveis, setAnosDisponiveis] = useState<number[]>([new Date().getFullYear()]);
   const [loading, setLoading] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
+
+  useEffect(() => {
+    carregarListaConselhos();
+  }, []);
 
   useEffect(() => {
     if (conselhoId) {
       carregarAta();
     }
   }, [conselhoId]);
+
+  const carregarListaConselhos = async () => {
+    const res = await fetchApi<{ conselhos: Conselho[]; turmas: Turma[] }>("GET_INITIAL_DATA");
+    if (res.success && res.data) {
+      const listaConselhos = res.data.conselhos || [];
+      const listaTurmas = res.data.turmas || [];
+      setTodosConselhos(listaConselhos);
+      setTodasTurmas(listaTurmas);
+      const { anosDisponiveis: anos, anoPadrao } = detectarAnoLetivo({
+        turmas: listaTurmas,
+        conselhos: listaConselhos,
+      });
+      setAnosDisponiveis(anos);
+      const atual = listaConselhos.find((c) => c.id === conselhoId);
+      setAnoFiltro(atual?.ano ? String(atual.ano) : String(anoPadrao));
+    }
+  };
+
+  const conselhosFiltrados = useMemo(() => {
+    return todosConselhos.filter((c) => matchesAnoLetivo(c.ano, anoFiltro));
+  }, [todosConselhos, anoFiltro]);
 
   const carregarAta = async () => {
     setLoading(true);
@@ -78,44 +109,89 @@ export default function AtaConsolidadaPage() {
   return (
     <div className="space-y-6">
       {/* Barra Superior de Ações (Oculta na Impressão) */}
-      <div className="no-print bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => router.push("/admin/conselhos")}
-            className="p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition"
-            title="Voltar para a lista de conselhos"
-          >
-            <ArrowLeft className="w-4 h-4" />
-          </button>
-          <div>
-            <h1 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-              <FileCheck className="w-4 h-4 text-sky-600" />
-              Ata Consolidada Oficial • {turma?.nome || "Turma não encontrada"}
-            </h1>
-            <p className="text-xs text-slate-500">
-              {conselho.trimestre} / {conselho.ano} • {professoresPreencheram.length} professores com registros enviados
-            </p>
+      <div className="no-print bg-white p-4 rounded-xl border border-slate-200 shadow-sm space-y-3">
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => router.push("/admin/conselhos")}
+              className="p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition"
+              title="Voltar para a lista de conselhos"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+            <div>
+              <h1 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+                <FileCheck className="w-4 h-4 text-sky-600" />
+                Ata Consolidada Oficial • {turma?.nome || "Turma não encontrada"}
+              </h1>
+              <p className="text-xs text-slate-500">
+                {conselho.trimestre} / {conselho.ano} • {professoresPreencheram.length} professores com registros enviados
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={carregarAta}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Recarregar Dados
+            </button>
+
+            <button
+              onClick={handleImprimir}
+              className="inline-flex items-center gap-2 px-5 py-2 text-xs font-bold text-white rounded-lg shadow-sm hover:shadow transition cursor-pointer"
+              style={{ backgroundColor: config.corPrimaria }}
+            >
+              <Printer className="w-4 h-4" />
+              Imprimir / Salvar em PDF
+            </button>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            onClick={carregarAta}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            Recarregar Dados
-          </button>
+        {/* Navegação rápida entre Atas filtradas por Ano Letivo */}
+        {todosConselhos.length > 0 && (
+          <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center gap-3">
+            <AnoLetivoFilter
+              value={anoFiltro}
+              anos={anosDisponiveis}
+              onChange={(novoAno) => {
+                setAnoFiltro(novoAno);
+                const lista = todosConselhos.filter((c) => matchesAnoLetivo(c.ano, novoAno));
+                if (lista.length > 0 && !lista.some((c) => c.id === conselhoId)) {
+                  router.push(`/admin/ata/${lista[0].id}`);
+                }
+              }}
+              compact
+            />
 
-          <button
-            onClick={handleImprimir}
-            className="inline-flex items-center gap-2 px-5 py-2 text-xs font-bold text-white rounded-lg shadow-sm hover:shadow transition cursor-pointer"
-            style={{ backgroundColor: config.corPrimaria }}
-          >
-            <Printer className="w-4 h-4" />
-            Imprimir / Salvar em PDF
-          </button>
-        </div>
+            <div className="flex-1 min-w-[220px]">
+              <select
+                value={conselhosFiltrados.some((c) => c.id === conselhoId) ? conselhoId : ""}
+                onChange={(e) => {
+                  if (e.target.value) router.push(`/admin/ata/${e.target.value}`);
+                }}
+                aria-label="Selecionar Ata do Ano Letivo"
+                className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 bg-slate-50 focus:bg-white focus:border-[#BE123C] outline-none font-medium"
+              >
+                {!conselhosFiltrados.some((c) => c.id === conselhoId) && (
+                  <option value="">
+                    Ata atual fora do filtro ({conselho.titulo} - {conselho.ano})
+                  </option>
+                )}
+                {conselhosFiltrados.map((c) => {
+                  const t = todasTurmas.find((item) => item.id === c.turma_id);
+                  return (
+                    <option key={c.id} value={c.id}>
+                      {c.titulo} • {t?.nome || "Turma"} ({c.status})
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* DOCUMENTO OFICIAL FORMATADO PARA IMPRESSÃO / PDF */}

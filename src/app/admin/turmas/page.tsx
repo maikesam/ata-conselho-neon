@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { fetchApi } from "@/lib/api";
-import { Turma, Aluno } from "@/types";
+import { Turma, Aluno, Conselho } from "@/types";
 import { AlunoAvatar, getInitials } from "@/components/StudentPhotoModal";
+import AnoLetivoFilter from "@/components/AnoLetivoFilter";
+import { detectarAnoLetivo, matchesAnoLetivo } from "@/lib/ano-letivo";
 import { normalizarUrlFoto } from "@/lib/foto-url";
 import {
   Users,
@@ -17,6 +19,9 @@ import {
   X,
   CheckCircle2,
   Images,
+  ArrowRightLeft,
+  Copy,
+  MoveRight,
 } from "lucide-react";
 
 export default function TurmasPage() {
@@ -25,6 +30,9 @@ export default function TurmasPage() {
   const [loading, setLoading] = useState(true);
   const [salvando, setSalvando] = useState(false);
   const [turmaSelecionada, setTurmaSelecionada] = useState<string | null>(null);
+  const [anoFiltro, setAnoFiltro] = useState<string>(String(new Date().getFullYear()));
+  const [anosDisponiveis, setAnosDisponiveis] = useState<number[]>([new Date().getFullYear()]);
+  const anoInicializadoRef = useRef(false);
 
   const [form, setForm] = useState<{
     id?: string;
@@ -62,6 +70,14 @@ export default function TurmasPage() {
     naoEncontrados: string[];
   } | null>(null);
 
+  // Seleção e Modal de Migração / Remanejamento de Alunos
+  const [alunosSelecionados, setAlunosSelecionados] = useState<string[]>([]);
+  const [modalMigracaoAberto, setModalMigracaoAberto] = useState(false);
+  const [turmaDestinoId, setTurmaDestinoId] = useState("");
+  const [modoMigracao, setModoMigracao] = useState<"MOVE" | "COPY">("MOVE");
+  const [numeracaoMigracao, setNumeracaoMigracao] = useState<"ALFABETICA" | "FINAL">("ALFABETICA");
+  const [migrandoAlunos, setMigrandoAlunos] = useState(false);
+
   useEffect(() => {
     carregar();
   }, []);
@@ -70,15 +86,38 @@ export default function TurmasPage() {
     setErroPreviewFoto(false);
   }, [fotoUrlEdit]);
 
+  useEffect(() => {
+    setAlunosSelecionados([]);
+  }, [turmaSelecionada]);
+
   const carregar = async () => {
     setLoading(true);
-    const res = await fetchApi<{ turmas: Turma[]; alunos: Aluno[] }>("GET_INITIAL_DATA");
+    const res = await fetchApi<{ turmas: Turma[]; alunos: Aluno[]; conselhos?: Conselho[] }>("GET_INITIAL_DATA");
     if (res.success && res.data) {
-      setTurmas(res.data.turmas || []);
+      const listaTurmas = res.data.turmas || [];
+      const listaConselhos = res.data.conselhos || [];
+      setTurmas(listaTurmas);
       setAlunos(res.data.alunos || []);
-      if (!turmaSelecionada && (res.data.turmas?.length || 0) > 0) {
-        setTurmaSelecionada(res.data.turmas[0].id);
+
+      const { anosDisponiveis: anos, anoPadrao } = detectarAnoLetivo({
+        turmas: listaTurmas,
+        conselhos: listaConselhos,
+      });
+      setAnosDisponiveis(anos);
+
+      let anoEfetivo = anoFiltro;
+      if (!anoInicializadoRef.current) {
+        anoInicializadoRef.current = true;
+        anoEfetivo = String(anoPadrao);
+        setAnoFiltro(anoEfetivo);
+        setForm((prev) => ({ ...prev, ano_letivo: anoPadrao }));
       }
+
+      const turmasDoAno = listaTurmas.filter((t) => matchesAnoLetivo(t.ano_letivo, anoEfetivo));
+      setTurmaSelecionada((prevSel) => {
+        if (prevSel && turmasDoAno.some((t) => t.id === prevSel)) return prevSel;
+        return turmasDoAno[0]?.id || null;
+      });
     }
     setLoading(false);
   };
@@ -180,11 +219,102 @@ export default function TurmasPage() {
     }
   };
 
+  const turmasFiltradas = useMemo(() => {
+    return turmas.filter((t) => matchesAnoLetivo(t.ano_letivo, anoFiltro));
+  }, [turmas, anoFiltro]);
+
+  const handleAnoFiltroChange = (novoAno: string) => {
+    setAnoFiltro(novoAno);
+    const filtradas = turmas.filter((t) => matchesAnoLetivo(t.ano_letivo, novoAno));
+    if (!filtradas.some((t) => t.id === turmaSelecionada)) {
+      setTurmaSelecionada(filtradas[0]?.id || null);
+    }
+  };
+
   const alunosExibidos = alunos
     .filter((a) => a.turma_id === turmaSelecionada)
     .sort((a, b) => a.numero_chamada - b.numero_chamada);
 
   const turmaAtual = turmas.find((t) => t.id === turmaSelecionada);
+  const outrasTurmas = useMemo(
+    () =>
+      turmas
+        .filter((t) => t.id !== turmaSelecionada)
+        .sort((a, b) => (Number(b.ano_letivo) || 0) - (Number(a.ano_letivo) || 0) || a.nome.localeCompare(b.nome, "pt-BR")),
+    [turmas, turmaSelecionada]
+  );
+
+  const todosSelecionados =
+    alunosExibidos.length > 0 &&
+    alunosExibidos.every((a) => alunosSelecionados.includes(a.id));
+
+  const toggleSelecionarTodos = () => {
+    if (todosSelecionados) {
+      setAlunosSelecionados([]);
+    } else {
+      setAlunosSelecionados(alunosExibidos.map((a) => a.id));
+    }
+  };
+
+  const toggleSelecionarAluno = (id: string) => {
+    setAlunosSelecionados((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const abrirModalMigracao = () => {
+    const primeiraOutra = outrasTurmas[0]?.id || "";
+    setTurmaDestinoId(primeiraOutra);
+    setModoMigracao("MOVE");
+    setNumeracaoMigracao("ALFABETICA");
+    setModalMigracaoAberto(true);
+  };
+
+  const handleConfirmarMigracao = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!turmaSelecionada || !turmaDestinoId) {
+      setMsg({ tipo: "erro", texto: "Selecione uma turma de destino." });
+      return;
+    }
+    if (alunosSelecionados.length === 0) {
+      setMsg({ tipo: "erro", texto: "Selecione pelo menos um aluno para migrar." });
+      return;
+    }
+
+    setMigrandoAlunos(true);
+    setMsg(null);
+
+    const action = modoMigracao === "COPY" ? "COPY_ALUNOS" : "MOVE_ALUNOS";
+    const res = await fetchApi<{
+      processados: number;
+      ignoradosDuplicados: string[];
+    }>(action, {
+      alunoIds: alunosSelecionados,
+      turmaOrigemId: turmaSelecionada,
+      turmaDestinoId,
+      numeracao: numeracaoMigracao,
+    });
+
+    if (res.success) {
+      const dupText =
+        res.data?.ignoradosDuplicados && res.data.ignoradosDuplicados.length > 0
+          ? ` Ignorados (já existentes no destino): ${res.data.ignoradosDuplicados.join(", ")}.`
+          : "";
+      setMsg({
+        tipo: "ok",
+        texto: `${res.message || "Migração concluída!"}${dupText}`,
+      });
+      setModalMigracaoAberto(false);
+      setAlunosSelecionados([]);
+      await carregar();
+    } else {
+      setMsg({
+        tipo: "erro",
+        texto: res.message || "Erro ao migrar alunos selecionados.",
+      });
+    }
+    setMigrandoAlunos(false);
+  };
 
   const abrirModalFotoAluno = (aluno: Aluno) => {
     setAlunoEditando(aluno);
@@ -423,14 +553,28 @@ export default function TurmasPage() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Coluna 1: Lista de Turmas */}
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden lg:col-span-1">
-          <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 font-bold text-xs text-slate-700 uppercase">
-            Turmas ({turmas.length})
+          <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold text-xs text-slate-700 uppercase">
+              Turmas ({turmasFiltradas.length})
+            </span>
+            <AnoLetivoFilter
+              value={anoFiltro}
+              anos={anosDisponiveis}
+              onChange={handleAnoFiltroChange}
+              allLabel="Todos"
+              compact
+              label="Ano"
+            />
           </div>
           <div className="divide-y divide-slate-100 max-h-[500px] overflow-y-auto">
-            {turmas.length === 0 ? (
-              <div className="p-4 text-center text-xs text-slate-500">Nenhuma turma cadastrada.</div>
+            {turmasFiltradas.length === 0 ? (
+              <div className="p-4 text-center text-xs text-slate-500">
+                {turmas.length > 0
+                  ? `Nenhuma turma cadastrada em ${anoFiltro}.`
+                  : "Nenhuma turma cadastrada."}
+              </div>
             ) : (
-              turmas.map((t) => {
+              turmasFiltradas.map((t) => {
                 const count = alunos.filter((a) => a.turma_id === t.id).length;
                 const isSelected = turmaSelecionada === t.id;
                 return (
@@ -482,7 +626,16 @@ export default function TurmasPage() {
             <span className="font-bold text-xs text-slate-700 uppercase">
               Lista Nominal: {turmaAtual?.nome || "Selecione uma turma"} ({alunosExibidos.length} estudantes)
             </span>
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={abrirModalMigracao}
+                disabled={!turmaAtual || alunosExibidos.length === 0}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-white bg-[#4C0519] hover:bg-[#BE123C] transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <ArrowRightLeft className="w-3.5 h-3.5" />
+                Migrar Alunos{alunosSelecionados.length > 0 ? ` (${alunosSelecionados.length})` : ""}
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -502,9 +655,20 @@ export default function TurmasPage() {
 
           <div className="overflow-x-auto max-h-[500px]">
             <table className="w-full text-xs text-left">
-              <thead className="bg-slate-100 text-slate-700 font-bold uppercase text-[10px] sticky top-0">
+              <thead className="bg-slate-100 text-slate-700 font-bold uppercase text-[10px] sticky top-0 z-10">
                 <tr>
-                  <th className="px-4 py-2 text-center w-12">Nº</th>
+                  <th className="px-3 py-2 text-center w-10">
+                    <input
+                      type="checkbox"
+                      checked={todosSelecionados}
+                      onChange={toggleSelecionarTodos}
+                      disabled={alunosExibidos.length === 0}
+                      title="Selecionar todos os alunos desta turma"
+                      aria-label="Selecionar todos"
+                      className="rounded border-slate-300 text-[#BE123C] focus:ring-[#BE123C] cursor-pointer"
+                    />
+                  </th>
+                  <th className="px-3 py-2 text-center w-12">Nº</th>
                   <th className="px-4 py-2">Nome Completo do Aluno</th>
                   <th className="px-4 py-2 text-right w-28">Foto</th>
                 </tr>
@@ -512,34 +676,49 @@ export default function TurmasPage() {
               <tbody className="divide-y divide-slate-100">
                 {alunosExibidos.length === 0 ? (
                   <tr>
-                    <td colSpan={3} className="px-4 py-8 text-center text-slate-500">
+                    <td colSpan={4} className="px-4 py-8 text-center text-slate-500">
                       Nenhum aluno cadastrado nesta turma. Edite a turma acima para colar a lista.
                     </td>
                   </tr>
                 ) : (
-                  alunosExibidos.map((a) => (
-                    <tr key={a.id} className="hover:bg-slate-50">
-                      <td className="px-4 py-1.5 text-center font-bold text-slate-600 bg-slate-50 w-12">
-                        {a.numero_chamada}
-                      </td>
-                      <td className="px-4 py-1.5 font-medium text-slate-900">
-                        <div className="flex items-center gap-2.5">
-                          <AlunoAvatar nome={a.nome_completo} fotoUrl={a.foto_url} />
-                          <span>{a.nome_completo}</span>
-                        </div>
-                      </td>
-                      <td className="px-4 py-1.5 text-right">
-                        <button
-                          type="button"
-                          onClick={() => abrirModalFotoAluno(a)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-[#BE123C] border border-slate-200 hover:border-rose-200 transition cursor-pointer"
-                        >
-                          <Camera className="w-3 h-3" />
-                          {a.foto_url ? "Editar Foto" : "Add Foto"}
-                        </button>
-                      </td>
-                    </tr>
-                  ))
+                  alunosExibidos.map((a) => {
+                    const selecionado = alunosSelecionados.includes(a.id);
+                    return (
+                      <tr
+                        key={a.id}
+                        className={selecionado ? "bg-rose-50/50 hover:bg-rose-50/80" : "hover:bg-slate-50"}
+                      >
+                        <td className="px-3 py-1.5 text-center w-10">
+                          <input
+                            type="checkbox"
+                            checked={selecionado}
+                            onChange={() => toggleSelecionarAluno(a.id)}
+                            aria-label={`Selecionar ${a.nome_completo}`}
+                            className="rounded border-slate-300 text-[#BE123C] focus:ring-[#BE123C] cursor-pointer"
+                          />
+                        </td>
+                        <td className="px-3 py-1.5 text-center font-bold text-slate-600 bg-slate-50 w-12">
+                          {a.numero_chamada}
+                        </td>
+                        <td className="px-4 py-1.5 font-medium text-slate-900">
+                          <div className="flex items-center gap-2.5">
+                            <AlunoAvatar nome={a.nome_completo} fotoUrl={a.foto_url} />
+                            <span>{a.nome_completo}</span>
+                          </div>
+                        </td>
+                        <td className="px-4 py-1.5 text-right">
+                          <button
+                            type="button"
+                            onClick={() => abrirModalFotoAluno(a)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-[#BE123C] border border-slate-200 hover:border-rose-200 transition cursor-pointer"
+                          >
+                            <Camera className="w-3 h-3" />
+                            {a.foto_url ? "Editar Foto" : "Add Foto"}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -794,6 +973,215 @@ export default function TurmasPage() {
                   className="px-4 py-2 text-xs font-bold text-white bg-[#BE123C] hover:bg-[#9f0f32] rounded-lg shadow-sm disabled:opacity-50 cursor-pointer"
                 >
                   {importandoLote ? "Importando..." : "Importar Fotos"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Migração / Remanejamento de Alunos entre Turmas */}
+      {modalMigracaoAberto && turmaAtual && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setModalMigracaoAberto(false)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl max-w-xl w-full border border-slate-200 overflow-hidden max-h-[90vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-3.5 bg-[#4C0519] text-white flex items-center justify-between flex-shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <ArrowRightLeft className="w-4 h-4 flex-shrink-0" />
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold truncate">Migrar / Remanejar Alunos</h3>
+                  <p className="text-[11px] text-white/75 truncate">
+                    Origem: {turmaAtual.nome} ({turmaAtual.ano_letivo})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalMigracaoAberto(false)}
+                className="p-1 rounded-lg bg-white/15 hover:bg-white/25 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmarMigracao} className="p-5 space-y-4 overflow-y-auto">
+              {/* Seleção de Alunos dentro do Modal */}
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-bold text-slate-700">
+                    Alunos Selecionados ({alunosSelecionados.length} de {alunosExibidos.length})
+                  </label>
+                  <button
+                    type="button"
+                    onClick={toggleSelecionarTodos}
+                    className="text-[11px] font-semibold text-[#BE123C] hover:underline cursor-pointer"
+                  >
+                    {todosSelecionados ? "Desmarcar todos" : "Selecionar todos"}
+                  </button>
+                </div>
+
+                <div className="max-h-40 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100 bg-slate-50/50">
+                  {alunosExibidos.map((a) => {
+                    const checked = alunosSelecionados.includes(a.id);
+                    return (
+                      <label
+                        key={a.id}
+                        className={`px-3 py-2 flex items-center gap-2.5 text-xs cursor-pointer transition ${
+                          checked ? "bg-rose-50/60" : "hover:bg-slate-100/70"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleSelecionarAluno(a.id)}
+                          className="rounded border-slate-300 text-[#BE123C] focus:ring-[#BE123C]"
+                        />
+                        <span className="font-bold text-slate-500 w-6 text-center">
+                          {a.numero_chamada}
+                        </span>
+                        <AlunoAvatar nome={a.nome_completo} fotoUrl={a.foto_url} sizeClass="w-6 h-6 text-[9px]" />
+                        <span className="font-medium text-slate-900 truncate">
+                          {a.nome_completo}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Turma de Destino */}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Turma de Destino
+                </label>
+                {outrasTurmas.length === 0 ? (
+                  <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800">
+                    Cadastre pelo menos mais uma turma antes de realizar uma migração.
+                  </div>
+                ) : (
+                  <select
+                    value={turmaDestinoId}
+                    onChange={(e) => setTurmaDestinoId(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white focus:border-[#BE123C] outline-none font-medium"
+                  >
+                    <option value="">Selecione a turma de destino...</option>
+                    {outrasTurmas.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.nome} ({t.ano_letivo})
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              {/* Modo de Migração */}
+              <div className="space-y-2">
+                <label className="block text-xs font-bold text-slate-700">
+                  Modo de Migração
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setModoMigracao("MOVE")}
+                    className={`p-3 rounded-xl border text-left transition cursor-pointer ${
+                      modoMigracao === "MOVE"
+                        ? "border-[#BE123C] bg-rose-50/70 ring-1 ring-[#BE123C]"
+                        : "border-slate-200 bg-white hover:bg-slate-50"
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 font-bold text-xs text-slate-900">
+                      <MoveRight className="w-4 h-4 text-[#BE123C]" />
+                      Mover de Turma
+                    </div>
+                    <p className="text-[11px] text-slate-600 mt-1 leading-snug">
+                      Remanejamento: transfere o cadastro original e a foto para a turma de destino.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setModoMigracao("COPY")}
+                    className={`p-3 rounded-xl border text-left transition cursor-pointer ${
+                      modoMigracao === "COPY"
+                        ? "border-[#BE123C] bg-rose-50/70 ring-1 ring-[#BE123C]"
+                        : "border-slate-200 bg-white hover:bg-slate-50"
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 font-bold text-xs text-slate-900">
+                      <Copy className="w-4 h-4 text-[#BE123C]" />
+                      Promover / Copiar
+                    </div>
+                    <p className="text-[11px] text-slate-600 mt-1 leading-snug">
+                      Virada de ano: copia nome e foto para o destino e mantém o histórico antigo intacto.
+                    </p>
+                  </button>
+                </div>
+              </div>
+
+              {/* Numeração de Chamada */}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Numeração de Chamada
+                </label>
+                <div className="space-y-1.5 text-xs">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="numeracaoMigracao"
+                      checked={numeracaoMigracao === "ALFABETICA"}
+                      onChange={() => setNumeracaoMigracao("ALFABETICA")}
+                      className="text-[#BE123C] focus:ring-[#BE123C]"
+                    />
+                    <span className="text-slate-700">
+                      Reordenar automaticamente em ordem alfabética na turma de destino
+                      {modoMigracao === "MOVE" ? " (e na turma de origem)" : ""}
+                    </span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="numeracaoMigracao"
+                      checked={numeracaoMigracao === "FINAL"}
+                      onChange={() => setNumeracaoMigracao("FINAL")}
+                      className="text-[#BE123C] focus:ring-[#BE123C]"
+                    />
+                    <span className="text-slate-700">
+                      Adicionar ao final da numeração existente na turma de destino
+                    </span>
+                  </label>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setModalMigracaoAberto(false)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    migrandoAlunos ||
+                    alunosSelecionados.length === 0 ||
+                    !turmaDestinoId ||
+                    outrasTurmas.length === 0
+                  }
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#BE123C] hover:bg-[#9f0f32] rounded-lg shadow-sm disabled:opacity-50 cursor-pointer"
+                >
+                  <ArrowRightLeft className="w-3.5 h-3.5" />
+                  {migrandoAlunos
+                    ? "Processando..."
+                    : modoMigracao === "COPY"
+                    ? "Confirmar Promoção / Cópia"
+                    : "Confirmar Movimentação"}
                 </button>
               </div>
             </form>

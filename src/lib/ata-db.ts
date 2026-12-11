@@ -701,6 +701,221 @@ export async function importFotosLote(params: {
   };
 }
 
+export async function migrarAlunos(params: {
+  modo: "MOVE" | "COPY";
+  alunoIds: string[];
+  turmaOrigemId: string;
+  turmaDestinoId: string;
+  numeracao?: "ALFABETICA" | "FINAL";
+}) {
+  await ensureSchema();
+  const sql = getDb();
+
+  const modo = params.modo === "COPY" ? "COPY" : "MOVE";
+  const numeracao = params.numeracao === "FINAL" ? "FINAL" : "ALFABETICA";
+  const turmaOrigemId = String(params.turmaOrigemId || "").trim();
+  const turmaDestinoId = String(params.turmaDestinoId || "").trim();
+  const alunoIds = Array.from(
+    new Set((params.alunoIds || []).map((id) => String(id || "").trim()).filter(Boolean))
+  );
+
+  if (!turmaOrigemId || !turmaDestinoId) {
+    return { success: false, message: "Informe a turma de origem e a turma de destino." };
+  }
+  if (turmaOrigemId === turmaDestinoId) {
+    return { success: false, message: "A turma de destino deve ser diferente da turma de origem." };
+  }
+  if (alunoIds.length === 0) {
+    return { success: false, message: "Selecione pelo menos um aluno para migrar." };
+  }
+
+  const [turmaOrigemRows, turmaDestinoRows, selectedRows, destExistingRows] = await Promise.all([
+    sql`SELECT id, nome FROM turmas WHERE id = ${turmaOrigemId} AND ativa = true LIMIT 1`,
+    sql`SELECT id, nome FROM turmas WHERE id = ${turmaDestinoId} AND ativa = true LIMIT 1`,
+    sql`
+      SELECT id, turma_id, numero_chamada, nome, foto_url
+      FROM alunos
+      WHERE id = ANY(${alunoIds}) AND turma_id = ${turmaOrigemId} AND ativo = true
+      ORDER BY COALESCE(numero_chamada, 0) ASC, nome ASC
+    `,
+    sql`
+      SELECT id, turma_id, numero_chamada, nome, foto_url
+      FROM alunos
+      WHERE turma_id = ${turmaDestinoId} AND ativo = true
+      ORDER BY COALESCE(numero_chamada, 0) ASC, nome ASC
+    `,
+  ]);
+
+  if (turmaOrigemRows.length === 0 || turmaDestinoRows.length === 0) {
+    return { success: false, message: "Turma de origem ou de destino não encontrada." };
+  }
+  if (selectedRows.length === 0) {
+    return { success: false, message: "Nenhum aluno ativo selecionado foi encontrado na turma de origem." };
+  }
+
+  const destNames = new Set<string>();
+  const destNamesSemAcento = new Set<string>();
+  destExistingRows.forEach((r) => {
+    destNames.add(normalizeTextMatch(String(r.nome || "")));
+    destNamesSemAcento.add(stripAccents(String(r.nome || "")));
+  });
+
+  const toProcess: any[] = [];
+  const ignoradosDuplicados: string[] = [];
+
+  for (const row of selectedRows) {
+    const nome = String(row.nome || "").trim();
+    const norm = normalizeTextMatch(nome);
+    const semAcento = stripAccents(nome);
+    if (destNames.has(norm) || destNamesSemAcento.has(semAcento)) {
+      ignoradosDuplicados.push(nome);
+      continue;
+    }
+    destNames.add(norm);
+    destNamesSemAcento.add(semAcento);
+    toProcess.push(row);
+  }
+
+  if (toProcess.length === 0) {
+    return {
+      success: false,
+      message: "Todos os alunos selecionados já existem na turma de destino (mesmo nome).",
+      data: { processados: 0, ignoradosDuplicados },
+    };
+  }
+
+  const processedIds = new Set(toProcess.map((r) => String(r.id)));
+  const origemRestantes =
+    modo === "MOVE"
+      ? await sql`
+          SELECT id, numero_chamada, nome
+          FROM alunos
+          WHERE turma_id = ${turmaOrigemId} AND ativo = true AND NOT (id = ANY(${Array.from(processedIds)}))
+          ORDER BY COALESCE(numero_chamada, 0) ASC, nome ASC
+        `
+      : [];
+
+  const maxDestNum = destExistingRows.reduce(
+    (max, r) => Math.max(max, Number(r.numero_chamada || 0)),
+    0
+  );
+  const now = Date.now();
+
+  await sql.transaction((tx) => {
+    const queries: any[] = [];
+
+    if (modo === "MOVE") {
+      if (numeracao === "ALFABETICA") {
+        const combinedDest = [...destExistingRows, ...toProcess].sort((a, b) =>
+          String(a.nome || "").localeCompare(String(b.nome || ""), "pt-BR", {
+            sensitivity: "base",
+          })
+        );
+        combinedDest.forEach((aln, idx) => {
+          const num = idx + 1;
+          queries.push(
+            tx`
+              UPDATE alunos
+              SET turma_id = ${turmaDestinoId}, numero_chamada = ${num}
+              WHERE id = ${String(aln.id)}
+            `
+          );
+        });
+
+        const sortedOrigem = [...origemRestantes].sort((a, b) =>
+          String(a.nome || "").localeCompare(String(b.nome || ""), "pt-BR", {
+            sensitivity: "base",
+          })
+        );
+        sortedOrigem.forEach((aln, idx) => {
+          queries.push(
+            tx`UPDATE alunos SET numero_chamada = ${idx + 1} WHERE id = ${String(aln.id)}`
+          );
+        });
+      } else {
+        toProcess.forEach((aln, idx) => {
+          const num = maxDestNum + idx + 1;
+          queries.push(
+            tx`
+              UPDATE alunos
+              SET turma_id = ${turmaDestinoId}, numero_chamada = ${num}
+              WHERE id = ${String(aln.id)}
+            `
+          );
+        });
+      }
+    } else {
+      // MODO COPY (Promoção / Virada de Ano Letivo)
+      const newCopies = toProcess.map((aln, idx) => ({
+        id: `aln_${turmaDestinoId}_${now}_${idx}_${crypto.randomBytes(2).toString("hex")}`,
+        nome: String(aln.nome || "").trim(),
+        foto_url: sanitizeFotoUrl(aln.foto_url),
+        origNum: Number(aln.numero_chamada || 0),
+        isNew: true,
+      }));
+
+      if (numeracao === "ALFABETICA") {
+        const combinedDest = [
+          ...destExistingRows.map((r) => ({
+            id: String(r.id),
+            nome: String(r.nome || ""),
+            foto_url: sanitizeFotoUrl(r.foto_url),
+            isNew: false,
+          })),
+          ...newCopies,
+        ].sort((a, b) =>
+          a.nome.localeCompare(b.nome, "pt-BR", {
+            sensitivity: "base",
+          })
+        );
+
+        combinedDest.forEach((item: any, idx) => {
+          const num = idx + 1;
+          if (item.isNew) {
+            queries.push(
+              tx`
+                INSERT INTO alunos (id, turma_id, numero_chamada, nome, foto_url, ativo)
+                VALUES (${item.id}, ${turmaDestinoId}, ${num}, ${item.nome}, ${item.foto_url}, true)
+              `
+            );
+          } else {
+            queries.push(
+              tx`UPDATE alunos SET numero_chamada = ${num} WHERE id = ${String(item.id)}`
+            );
+          }
+        });
+      } else {
+        newCopies.forEach((item, idx) => {
+          const num = maxDestNum + idx + 1;
+          queries.push(
+            tx`
+              INSERT INTO alunos (id, turma_id, numero_chamada, nome, foto_url, ativo)
+              VALUES (${item.id}, ${turmaDestinoId}, ${num}, ${item.nome}, ${item.foto_url}, true)
+            `
+          );
+        });
+      }
+    }
+
+    return queries;
+  });
+
+  const acaoLabel = modo === "MOVE" ? "movido(s)" : "promovido(s)/copiado(s)";
+  const dupNote =
+    ignoradosDuplicados.length > 0
+      ? ` ${ignoradosDuplicados.length} ignorado(s) por já existirem na turma de destino.`
+      : "";
+
+  return {
+    success: true,
+    message: `${toProcess.length} aluno(s) ${acaoLabel} para "${turmaDestinoRows[0].nome}" com sucesso!${dupNote}`,
+    data: {
+      processados: toProcess.length,
+      ignoradosDuplicados,
+    },
+  };
+}
+
 export async function saveUsuario(
   data: Partial<Usuario> & { senha?: string; senha_hash?: string },
   forcePerfil?: "PROFESSOR" | "ADMIN"

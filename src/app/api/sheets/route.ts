@@ -16,6 +16,7 @@ import {
   getTeacherAta,
   hasProfessorPermission,
   importDatasetToNeon,
+  importFotosLote,
   loginUsuario,
   resetPassword,
   resetSystem,
@@ -59,6 +60,7 @@ const ADMIN_ONLY_ACTIONS = new Set([
   "SAVE_TURMA",
   "DELETE_TURMA",
   "IMPORT_ALUNOS",
+  "IMPORT_FOTOS_LOTE",
   "SAVE_ALUNO",
   "DELETE_ALUNO",
   "SAVE_PROFESSOR",
@@ -492,6 +494,14 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ success: false, message: "Turma não encontrada." });
         }
         const res = await saveTurma(turma, body.alunos);
+        return NextResponse.json(res);
+      }
+
+      case "IMPORT_FOTOS_LOTE": {
+        const res = await importFotosLote({
+          turmaId: body.turmaId ? String(body.turmaId) : undefined,
+          texto: body.texto ? String(body.texto) : "",
+        });
         return NextResponse.json(res);
       }
 

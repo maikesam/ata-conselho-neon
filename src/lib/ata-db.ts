@@ -16,6 +16,7 @@ import {
   hashPassword,
   isSha256Hex,
 } from "@/lib/db";
+import { normalizarUrlFoto } from "@/lib/foto-url";
 
 if (typeof window !== "undefined") {
   throw new Error("src/lib/ata-db.ts só pode ser executado no servidor.");
@@ -62,12 +63,33 @@ function mapTurmaRow(row: any): Turma {
   };
 }
 
+function sanitizeFotoUrl(raw: unknown): string | null {
+  const { url } = normalizarUrlFoto(raw);
+  return url || null;
+}
+
+function normalizeTextMatch(val: string): string {
+  return String(val || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+}
+
+function stripAccents(val: string): string {
+  return normalizeTextMatch(val)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
+
 function mapAlunoRow(row: any): Aluno {
+  const rawFoto = row.foto_url ? String(row.foto_url) : "";
+  const normalizedFoto = rawFoto ? normalizarUrlFoto(rawFoto).url : "";
   return {
     id: String(row.id),
     turma_id: String(row.turma_id),
     numero_chamada: Number(row.numero_chamada ?? 0),
     nome_completo: String(row.nome_completo ?? row.nome ?? ""),
+    foto_url: normalizedFoto,
   };
 }
 
@@ -282,7 +304,7 @@ export async function getInitialData() {
       ORDER BY ano_letivo DESC, nome ASC
     `,
     sql`
-      SELECT id, turma_id, COALESCE(numero_chamada, 0) AS numero_chamada, nome AS nome_completo
+      SELECT id, turma_id, COALESCE(numero_chamada, 0) AS numero_chamada, nome AS nome_completo, foto_url
       FROM alunos
       WHERE ativo = true
       ORDER BY turma_id ASC, COALESCE(numero_chamada, 0) ASC, nome ASC
@@ -432,7 +454,7 @@ export async function saveTurma(turmaInput: Partial<Turma>, alunosInput?: Partia
   if (Array.isArray(alunosInput)) {
     const existingAlunos = await sql`SELECT id FROM alunos WHERE turma_id = ${turmaId}`;
     const incomingIds = new Set<string>();
-    const prepared: { id: string; numero_chamada: number; nome: string }[] = [];
+    const prepared: { id: string; numero_chamada: number; nome: string; foto_url: string | null }[] = [];
 
     const now = Date.now();
     alunosInput.forEach((a, idx) => {
@@ -444,6 +466,7 @@ export async function saveTurma(turmaInput: Partial<Turma>, alunosInput?: Partia
         id: alnId,
         numero_chamada: Number(a.numero_chamada) || idx + 1,
         nome: cleanName,
+        foto_url: sanitizeFotoUrl(a.foto_url),
       });
     });
 
@@ -456,12 +479,13 @@ export async function saveTurma(turmaInput: Partial<Turma>, alunosInput?: Partia
       for (const aln of prepared) {
         queries.push(
           tx`
-            INSERT INTO alunos (id, turma_id, numero_chamada, nome, ativo)
-            VALUES (${aln.id}, ${turmaId}, ${aln.numero_chamada}, ${aln.nome}, true)
+            INSERT INTO alunos (id, turma_id, numero_chamada, nome, foto_url, ativo)
+            VALUES (${aln.id}, ${turmaId}, ${aln.numero_chamada}, ${aln.nome}, ${aln.foto_url}, true)
             ON CONFLICT (id) DO UPDATE SET
               turma_id = EXCLUDED.turma_id,
               numero_chamada = EXCLUDED.numero_chamada,
               nome = EXCLUDED.nome,
+              foto_url = COALESCE(EXCLUDED.foto_url, alunos.foto_url),
               ativo = true
           `
         );
@@ -518,16 +542,31 @@ export async function saveAluno(data: Partial<Aluno> & { nome?: string; ativo?: 
   const id = String(data.id || "").trim() || `aln_${turmaId}_${Date.now()}`;
   const numeroChamada = Number(data.numero_chamada) || 1;
   const ativo = data.ativo !== undefined ? toBoolean(data.ativo, true) : true;
+  const hasFotoField = data.foto_url !== undefined;
+  const fotoUrl = sanitizeFotoUrl(data.foto_url);
 
-  await sql`
-    INSERT INTO alunos (id, turma_id, numero_chamada, nome, ativo)
-    VALUES (${id}, ${turmaId}, ${numeroChamada}, ${nome}, ${ativo})
-    ON CONFLICT (id) DO UPDATE SET
-      turma_id = EXCLUDED.turma_id,
-      numero_chamada = EXCLUDED.numero_chamada,
-      nome = EXCLUDED.nome,
-      ativo = EXCLUDED.ativo
-  `;
+  if (hasFotoField) {
+    await sql`
+      INSERT INTO alunos (id, turma_id, numero_chamada, nome, foto_url, ativo)
+      VALUES (${id}, ${turmaId}, ${numeroChamada}, ${nome}, ${fotoUrl}, ${ativo})
+      ON CONFLICT (id) DO UPDATE SET
+        turma_id = EXCLUDED.turma_id,
+        numero_chamada = EXCLUDED.numero_chamada,
+        nome = EXCLUDED.nome,
+        foto_url = EXCLUDED.foto_url,
+        ativo = EXCLUDED.ativo
+    `;
+  } else {
+    await sql`
+      INSERT INTO alunos (id, turma_id, numero_chamada, nome, ativo)
+      VALUES (${id}, ${turmaId}, ${numeroChamada}, ${nome}, ${ativo})
+      ON CONFLICT (id) DO UPDATE SET
+        turma_id = EXCLUDED.turma_id,
+        numero_chamada = EXCLUDED.numero_chamada,
+        nome = EXCLUDED.nome,
+        ativo = EXCLUDED.ativo
+    `;
+  }
 
   return { success: true, id };
 }
@@ -543,6 +582,123 @@ export async function deleteAluno(id: string) {
     await sql`DELETE FROM alunos WHERE id = ${id}`;
   }
   return { success: true, message: "Aluno removido com sucesso!" };
+}
+
+export async function importFotosLote(params: {
+  turmaId?: string;
+  texto?: string;
+}) {
+  await ensureSchema();
+  const sql = getDb();
+
+  const turmaId = params.turmaId && params.turmaId !== "ALL" ? String(params.turmaId).trim() : "";
+  const rawLines = String(params.texto || "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+
+  if (rawLines.length === 0) {
+    return {
+      success: false,
+      message: "Cole pelo menos uma linha no formato MATRICULA;LINK ou NOME_DO_ALUNO;LINK.",
+    };
+  }
+
+  const alunosRows = turmaId
+    ? await sql`
+        SELECT id, turma_id, numero_chamada, nome
+        FROM alunos
+        WHERE turma_id = ${turmaId} AND ativo = true
+      `
+    : await sql`
+        SELECT id, turma_id, numero_chamada, nome
+        FROM alunos
+        WHERE ativo = true
+      `;
+
+  const byId = new Map<string, any>();
+  const byChamada = new Map<number, any>();
+  const byNome = new Map<string, any[]>();
+  const byNomeSemAcento = new Map<string, any[]>();
+
+  for (const row of alunosRows) {
+    byId.set(String(row.id).trim().toLowerCase(), row);
+    if (turmaId && row.numero_chamada !== null && row.numero_chamada !== undefined) {
+      byChamada.set(Number(row.numero_chamada), row);
+    }
+    const norm = normalizeTextMatch(String(row.nome || ""));
+    if (!byNome.has(norm)) byNome.set(norm, []);
+    byNome.get(norm)!.push(row);
+
+    const semAcento = stripAccents(String(row.nome || ""));
+    if (!byNomeSemAcento.has(semAcento)) byNomeSemAcento.set(semAcento, []);
+    byNomeSemAcento.get(semAcento)!.push(row);
+  }
+
+  const updates: { id: string; fotoUrl: string }[] = [];
+  const updatedIds = new Set<string>();
+  const naoEncontrados: string[] = [];
+
+  for (const line of rawLines) {
+    const sepIdx = line.indexOf(";");
+    if (sepIdx === -1) {
+      naoEncontrados.push(`${line} (formato inválido: use ';')`);
+      continue;
+    }
+
+    const identificador = line.slice(0, sepIdx).trim();
+    const rawUrl = line.slice(sepIdx + 1).trim();
+    const { url } = normalizarUrlFoto(rawUrl);
+
+    if (!identificador) {
+      naoEncontrados.push(`${line} (identificador vazio)`);
+      continue;
+    }
+    if (!url) {
+      naoEncontrados.push(`${identificador} (link de foto inválido)`);
+      continue;
+    }
+
+    let matched: any[] = [];
+    const idLower = identificador.toLowerCase();
+
+    if (byId.has(idLower)) {
+      matched = [byId.get(idLower)];
+    } else if (turmaId && /^\d+$/.test(identificador) && byChamada.has(Number(identificador))) {
+      matched = [byChamada.get(Number(identificador))];
+    } else {
+      const norm = normalizeTextMatch(identificador);
+      const semAcento = stripAccents(identificador);
+      matched = byNome.get(norm) || byNomeSemAcento.get(semAcento) || [];
+    }
+
+    if (matched.length === 0) {
+      naoEncontrados.push(identificador);
+      continue;
+    }
+
+    for (const aln of matched) {
+      const alnId = String(aln.id);
+      updates.push({ id: alnId, fotoUrl: url });
+      updatedIds.add(alnId);
+    }
+  }
+
+  if (updates.length > 0) {
+    await sql.transaction((tx) =>
+      updates.map((u) => tx`UPDATE alunos SET foto_url = ${u.fotoUrl} WHERE id = ${u.id}`)
+    );
+  }
+
+  return {
+    success: true,
+    message: `${updatedIds.size} aluno(s) atualizado(s) com sucesso.`,
+    data: {
+      atualizados: updatedIds.size,
+      totalLinhas: rawLines.length,
+      naoEncontrados,
+    },
+  };
 }
 
 export async function saveUsuario(
@@ -828,7 +984,7 @@ export async function getTeacherAta(conselhoId: string, disciplinaId: string) {
     sql`SELECT id, nome, sigla, COALESCE(ordem, 0) AS ordem FROM disciplinas WHERE id = ${disciplinaId} LIMIT 1`,
     turmaId
       ? sql`
-          SELECT id, turma_id, COALESCE(numero_chamada, 0) AS numero_chamada, nome AS nome_completo
+          SELECT id, turma_id, COALESCE(numero_chamada, 0) AS numero_chamada, nome AS nome_completo, foto_url
           FROM alunos
           WHERE turma_id = ${turmaId} AND ativo = true
           ORDER BY COALESCE(numero_chamada, 0) ASC, nome ASC
@@ -958,7 +1114,7 @@ export async function getConsolidatedAta(conselhoId: string, requestedTurmaId?: 
       : Promise.resolve([]),
     turmaId
       ? sql`
-          SELECT id, turma_id, COALESCE(numero_chamada, 0) AS numero_chamada, nome AS nome_completo
+          SELECT id, turma_id, COALESCE(numero_chamada, 0) AS numero_chamada, nome AS nome_completo, foto_url
           FROM alunos
           WHERE turma_id = ${turmaId} AND ativo = true
           ORDER BY COALESCE(numero_chamada, 0) ASC, nome ASC
@@ -1193,14 +1349,16 @@ export async function importDatasetToNeon(incoming: ImportDatasetPayload) {
     const id = String(a.id || "").trim() || `aln_imp_${i}_${Date.now()}`;
     const numChamada = Number(a.numero_chamada) || i + 1;
     const ativo = a.ativo !== undefined ? toBoolean(a.ativo, true) : true;
+    const fotoUrl = sanitizeFotoUrl(a.foto_url);
 
     await sql`
-      INSERT INTO alunos (id, turma_id, numero_chamada, nome, ativo)
-      VALUES (${id}, ${turmaId}, ${numChamada}, ${nome}, ${ativo})
+      INSERT INTO alunos (id, turma_id, numero_chamada, nome, foto_url, ativo)
+      VALUES (${id}, ${turmaId}, ${numChamada}, ${nome}, ${fotoUrl}, ${ativo})
       ON CONFLICT (id) DO UPDATE SET
         turma_id = EXCLUDED.turma_id,
         numero_chamada = EXCLUDED.numero_chamada,
         nome = EXCLUDED.nome,
+        foto_url = COALESCE(EXCLUDED.foto_url, alunos.foto_url),
         ativo = EXCLUDED.ativo
     `;
     alunoTurmaMap.set(id, turmaId);

@@ -1,5 +1,6 @@
 import { neon, NeonQueryFunction } from "@neondatabase/serverless";
 import crypto from "crypto";
+import { normalizarUrlFoto } from "@/lib/foto-url";
 
 if (typeof window !== "undefined") {
   throw new Error("src/lib/db.ts só pode ser executado no servidor.");
@@ -63,6 +64,22 @@ export async function ensureSchema(): Promise<void> {
     await sql`ALTER TABLE disciplinas ADD COLUMN IF NOT EXISTS padrao boolean NOT NULL DEFAULT false`;
     await sql`ALTER TABLE turmas ADD COLUMN IF NOT EXISTS etapa text`;
     await sql`ALTER TABLE conselhos ADD COLUMN IF NOT EXISTS turma_id text REFERENCES turmas(id) ON DELETE SET NULL`;
+    await sql`ALTER TABLE alunos ADD COLUMN IF NOT EXISTS foto_url text`;
+
+    // Migra registros antigos de fotos do Google Drive para o endpoint CDN direto (lh3.googleusercontent.com)
+    const legacyFotos = await sql`
+      SELECT id, foto_url
+      FROM alunos
+      WHERE foto_url IS NOT NULL
+        AND (foto_url ILIKE '%drive.google.com%' OR foto_url ILIKE '%docs.google.com%')
+    `;
+    for (const row of legacyFotos) {
+      const { url } = normalizarUrlFoto(row.foto_url);
+      if (url && url !== row.foto_url) {
+        await sql`UPDATE alunos SET foto_url = ${url} WHERE id = ${String(row.id)}`;
+      }
+    }
+
     schemaEnsured = true;
   })().finally(() => {
     schemaPromise = null;

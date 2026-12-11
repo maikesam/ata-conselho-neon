@@ -5,7 +5,8 @@ import { useParams, usePathname, useRouter } from "next/navigation";
 import { fetchApi } from "@/lib/api";
 import { getStoredUser } from "@/lib/auth";
 import { useSettings } from "@/lib/settings";
-import { TeacherAtaData, RegistroAta, Permissao } from "@/types";
+import { TeacherAtaData, RegistroAta, Permissao, Aluno } from "@/types";
+import StudentPhotoModal from "@/components/StudentPhotoModal";
 import {
   ArrowLeft,
   Save,
@@ -21,6 +22,7 @@ import {
   ChevronDown,
   ChevronUp,
   SlidersHorizontal,
+  Camera,
 } from "lucide-react";
 
 type CriterioKey =
@@ -120,6 +122,7 @@ export default function PreencherAtaPage() {
   const [ultimoSalvamento, setUltimoSalvamento] = useState<string | null>(null);
   const [buscaAluno, setBuscaAluno] = useState("");
   const [acoesMassaAbertas, setAcoesMassaAbertas] = useState(false);
+  const [alunoFotoModal, setAlunoFotoModal] = useState<Aluno | null>(null);
   const [msg, setMsg] = useState<{ tipo: "ok" | "erro"; texto: string } | null>(null);
 
   const [marcacoes, setMarcacoes] = useState<MarcacoesMap>({});
@@ -644,16 +647,26 @@ export default function PreencherAtaPage() {
                     : "bg-white border-slate-200"
                 }`}
               >
-                {/* Cabeçalho do Cartão: Número de Chamada e Nome Completo */}
+                {/* Cabeçalho do Cartão: Número de Chamada e Nome Completo (Tocável para ver foto) */}
                 <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-100">
-                  <div className="flex items-center gap-2.5 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setAlunoFotoModal(aluno)}
+                    className="flex items-center gap-2.5 min-w-0 text-left group cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#BE123C] rounded-lg pr-1"
+                    title="Toque para visualizar a foto do aluno"
+                  >
                     <span className="w-7 h-7 rounded-lg bg-[#4C0519]/10 text-[#4C0519] font-extrabold text-xs flex items-center justify-center flex-shrink-0">
                       {aluno.numero_chamada}
                     </span>
-                    <h3 className="text-xs font-bold text-slate-900 leading-snug break-words">
-                      {aluno.nome_completo}
-                    </h3>
-                  </div>
+                    <span className="text-xs font-bold text-slate-900 group-hover:text-[#BE123C] group-active:text-[#BE123C] underline-offset-2 group-hover:underline leading-snug break-words flex items-center gap-1.5">
+                      <span>{aluno.nome_completo}</span>
+                      <Camera
+                        className={`w-3.5 h-3.5 flex-shrink-0 ${
+                          aluno.foto_url ? "text-[#BE123C]" : "text-slate-400"
+                        }`}
+                      />
+                    </span>
+                  </button>
 
                   {qtdMarcados > 0 && (
                     <span className="px-2 py-0.5 rounded-full bg-rose-100 text-[#BE123C] text-[10px] font-bold flex-shrink-0">
@@ -810,7 +823,19 @@ export default function PreencherAtaPage() {
                         {aluno.numero_chamada}
                       </td>
                       <td className="px-4 py-2.5 font-medium text-slate-900 border-r border-slate-200 whitespace-nowrap">
-                        {aluno.nome_completo}
+                        <button
+                          type="button"
+                          onClick={() => setAlunoFotoModal(aluno)}
+                          className="inline-flex items-center gap-1.5 text-left font-medium text-slate-900 hover:text-[#BE123C] hover:underline underline-offset-2 transition cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#BE123C] rounded"
+                          title="Clique para visualizar a foto do aluno"
+                        >
+                          <span>{aluno.nome_completo}</span>
+                          <Camera
+                            className={`w-3.5 h-3.5 flex-shrink-0 ${
+                              aluno.foto_url ? "text-[#BE123C]" : "text-slate-300 group-hover:text-slate-500"
+                            }`}
+                          />
+                        </button>
                       </td>
 
                       {/* Checkbox 1: Dificuldades */}
@@ -985,6 +1010,14 @@ export default function PreencherAtaPage() {
           </button>
         </div>
       </div>
+      {/* Modal de Visualização da Foto do Aluno */}
+      <StudentPhotoModal
+        aluno={alunoFotoModal}
+        turmaNome={turma?.nome}
+        corPrimaria={config.corPrimaria}
+        corPrimariaEscura={config.corPrimariaEscura}
+        onClose={() => setAlunoFotoModal(null)}
+      />
     </div>
   );
 }

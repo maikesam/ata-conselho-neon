@@ -27,6 +27,7 @@ export interface Aluno {
   turma_id: string;
   numero_chamada: number;
   nome_completo: string;
+  foto_url?: string | null;
 }
 
 export type StatusConselho = 'ABERTO' | 'CONCLUIDO' | 'ARQUIVADO' | 'FECHADO';
